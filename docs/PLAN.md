@@ -24,15 +24,16 @@ Everything runs on the device. Nothing needs a network connection or a Home Assi
 | Actions | v1: launch an app picked from the installed launcher apps (direct mode). Later: "listen for command" (§6). |
 | False-positive handling | "Not me" button on the detection notification and in the history; stores the clip, adds it to a reject set, and can tune the threshold (see §7). |
 | Detection history | Time, wake word, peak score, action taken, outcome (launched / rejected / flagged). Clips can be played back. |
-| Conditions | Optional: only while charging, only while the screen is on, pause during calls or media playback, quiet hours. |
-| Export | Export flagged false positives and true positives as WAV files so the user can retrain the model with the microWakeWord training notebook. |
+| Microphone | Selectable input: built-in, wired/USB, Bluetooth headset, with automatic fallback (see §14.1). |
+| Conditions | Optional: only while charging, only while the screen is on, pause during calls, quiet hours. Wake words **stay active while media plays** (echo cancellation, §14.2). |
+| Export | False-positive recordings are **kept** (§7.2) and exported, together with true positives, as WAV files for improving custom models with the microWakeWord training notebook. |
 
 ## 3. Architecture
 
 ```
 :app            Compose UI, settings, app picker, history, permissions onboarding
 :core:data      Room DB + DataStore (wake words, bindings, intents, history, false positives)
-:core:audio     AudioRecord capture, ring buffer, VAD gate
+:core:audio     AudioRecord capture, mic selection, echo cancellation, ring buffer, VAD gate
 :core:wakeword  Feature frontend (JNI) + streaming TFLite inference + detection logic
 :core:intents   (later) Template parser + matcher + slot lists (app names)
 :core:stt       (later) Speech-to-text adapter (Android SpeechRecognizer on-device / Vosk)
@@ -41,7 +42,7 @@ Everything runs on the device. Nothing needs a network connection or a Home Assi
 The runtime flow:
 
 ```
-AudioRecord (16 kHz, mono, PCM16, VOICE_RECOGNITION)
+AudioRecord (16 kHz, mono, PCM16, VOICE_RECOGNITION, preferred device, AcousticEchoCanceler)
    └─► RingBuffer (last ~3 s kept for clips)
    └─► MicroFrontend (30 ms window / 10 ms step → 40 features, int8)   ← computed ONCE
          ├─► [optional] microWakeWord VAD model (gate)
@@ -182,9 +183,23 @@ microWakeWord models can't realistically be retrained on the phone, so suppressi
 4. **Adaptive threshold (optional):** if one wake word collects ≥ N false positives in a week, suggest
    raising its cutoff. Show the scores of the flagged clips so the user can see where the
    cutoff should sit.
-5. **Context rules:** "ignore while media is playing on this device" uses
-   `AudioManager.isMusicActive`.
-6. **Export:** zip of WAV files for retraining the model offline (see §2).
+5. **Context rules:** no "ignore while media is playing" rule, because the user must still be heard over music.
+   Echo cancellation (§14.2) removes the phone's own playback instead.
+6. **Export:** zip of WAV files for retraining the model offline (see §7.2).
+
+### 7.2 Keeping false-positive recordings for model training
+False-positive recordings are training data, so they are **kept** and not auto-deleted:
+- **Kept until the user deletes them:** every clip flagged as a false positive (via "Not me", undo or "Stop").
+  Save a longer clip than for normal detections: about 3 s before and 1 s after the peak.
+- **Auto-deleted after 7 days** (configurable): ordinary detections that weren't flagged. Users can "pin" good
+  detections to keep them as positive samples.
+- **Format:** 16 kHz, mono, 16-bit WAV, the input format microWakeWord training expects. A `metadata.csv` holds the
+  wake word id, timestamp, peak score, model version, microphone used, whether media was playing, and echo cancellation on/off.
+- **Export** for each wake word or for all: a zip with `negatives/` and `positives/` folders, through the system share sheet / SAF.
+  Optionally "delete after export".
+- Storage cap (for example 200 MB) with a warning before it's reached. Flagged clips are never deleted silently.
+- Privacy: first-run consent ("recordings of false triggers are stored on this device to improve the model"),
+  a "delete all recordings" button, and recordings never leave the device except through the user's own export.
 
 Also store **true positives** (detections that were not undone). They keep the DTW
 threshold from suppressing the user's own voice. Calibrate it so that no stored true positive
@@ -219,7 +234,7 @@ The same pattern applies here:
 // v1
 WakeWord(id, name, modelPath, manifestJson, cutoff, windowSize, cooldownMs, enabled, mode = DIRECT)
 Binding(id, wakeWordId UNIQUE, packageName, activityName?)   // N wake words → 1 app allowed
-Detection(id, wakeWordId, ts, peakScore, clipPath, outcome)
+Detection(id, wakeWordId, ts, peakScore, clipPath, outcome, micDeviceType, mediaPlaying, aecOn, pinned)
 FalsePositive(id, detectionId, wakeWordId, featurePath, ts)
 
 // later, for command mode
@@ -372,3 +387,53 @@ Users can install their own microWakeWord models next to the bundled ones.
 - Security: models run inside TFLM in our own process. Validation and the size limit are the only safeguards, so
   treat imported files as untrusted input, and keep HWASan and fuzzing of the loader in debug/CI.
 
+## 14. Audio input
+
+### 14.1 Selectable microphone
+- List the inputs with `AudioManager.getDevices(GET_DEVICES_INPUTS)`: built-in mic, wired headset, USB mic, Bluetooth
+  headset (SCO), and BLE Audio headset / hearing aid with a mic. Show them by name and type in settings, plus "Automatic".
+- Apply the choice with `AudioRecord.setPreferredDevice()`. Watch `AudioDeviceCallback` for plug and unplug: if the
+  chosen mic disappears, fall back to the built-in mic, announce it (§12.4), and switch back when it reappears.
+- **Classic Bluetooth (SCO) caveats:** the headset has to be switched into its "call" profile
+  (`setCommunicationDevice()` on API 31+, `startBluetoothSco()` before that). That:
+  - may lower music quality on the headset while listening, and uses more headset battery;
+  - is often 8 kHz narrowband (16 kHz only with mSBC/wideband). Narrowband audio upsampled to 16 kHz loses the top
+    frequency bands the model uses, so detection gets worse.
+  So show a warning in the UI and test it. BLE Audio and USB mics don't have this problem.
+- Store the chosen device by type + product name (IDs change between connections).
+- Each saved recording stores which mic it came from (§7.2), so models can be improved per mic.
+
+### 14.2 Echo cancellation (staying audible while media plays)
+**What it does:** acoustic echo cancellation (AEC) uses the audio the phone itself is playing as a
+reference and subtracts its echo from the mic signal. The user's voice remains, and the song or video
+from the phone's own speaker is largely removed. This is the right tool here: it makes the phone's
+own media unlikely to trigger a wake word, *without* muting detection.
+
+**On Android:**
+- Attach `AcousticEchoCanceler.create(audioRecord.audioSessionId)` (check `isAvailable()` first), and optionally
+  `NoiseSuppressor`. **Don't** use `AutomaticGainControl`, because the frontend's PCAN already does gain control, and AGC changes the features.
+- Audio source **`VOICE_RECOGNITION`**: unprocessed by default, tuned for speech recognition, and *not*
+  privacy-sensitive, so it doesn't silence Voice Access (§12.3). HA uses `MIC`, so compare both in Phase 0/1.
+- **Don't** use `VOICE_COMMUNICATION`, even though it gives the strongest AEC on most phones. It is a
+  privacy-sensitive source and would silence Voice Access and other apps.
+
+**Limits to plan for:**
+- How well AEC works on non-call sources depends on the phone maker. Some phones expose the effect but barely cancel
+  outside calls. That needs measuring per device (Pixel, Samsung, one budget phone).
+- AEC only removes sound **the phone itself plays**. A TV or radio in the room is not cancelled. That case is handled
+  by the false-positive handling (§7) and by the model's own noise robustness (microWakeWord is trained with
+  background-noise augmentation, and the frontend does noise reduction + PCAN).
+- Media played over Bluetooth speakers or headphones produces little echo at the phone's mic in the first place.
+- AEC can slightly change the user's voice. Golden-audio tests run with AEC on and off, and the per-wake-word
+  setting "Echo cancellation: Auto / On / Off" stays available.
+
+**Two additions that help while media plays:**
+- **Ducking after detection:** on a detection, request `AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK` for the
+  "Stop" window (§7.1). Music gets quieter, so "Stop" is heard more reliably, and the user gets clear feedback.
+- **Sensitivity while media plays (optional):** one sensitivity preset for "media playing" (`AudioManager.isMusicActive`)
+  and one for quiet. Some users need it *more* sensitive over music, others less.
+
+### 14.3 Testing
+- Golden-audio set recorded with music mixed in at several volumes, and a test on real devices playing music
+  through the phone's speaker while the wake word is spoken from 0.5, 1 and 2 m away.
+- Matrix: mic type (built-in / USB / BT SCO / BLE) × AEC on/off × source `VOICE_RECOGNITION`/`MIC`.
