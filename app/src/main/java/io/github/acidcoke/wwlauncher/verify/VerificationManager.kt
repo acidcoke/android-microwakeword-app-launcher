@@ -88,19 +88,29 @@ class VerificationManager(
      * is then accepted).
      */
     suspend fun verify(word: WakeWordEntity, pcm: ShortArray, s: AppSettings): VerifyOutcome? {
-        val v = ensureLoaded(s) ?: return null
+        if (ensureLoaded(s) == null) return null
         val phrases = falsePositives.typedPhrases(word.id)
         if (phrases.isEmpty() && !s.strictVerification) return null
         val wakePhrase = word.spokenAs?.takeIf { it.isNotBlank() } ?: word.phrase
         return withContext(Dispatchers.Default) {
-            mutex.withLock { runCatching { v.verify(pcm, phrases, wakePhrase, s.verificationConfidence, s.strictVerification) }.getOrNull() }
+            // Read the verifier under the lock: it may have been closed (model deleted or
+            // replaced) since ensureLoaded(), and a closed native model must never be used.
+            mutex.withLock {
+                val v = verifier ?: return@withLock null
+                runCatching { v.verify(pcm, phrases, wakePhrase, s.verificationConfidence, s.strictVerification) }.getOrNull()
+            }
         }
     }
 
     /** Recognises a short test recording against [phrases] (the typed-phrase test button). */
     suspend fun recognize(pcm: ShortArray, phrases: List<String>, s: AppSettings): String? {
-        val v = ensureLoaded(s) ?: return null
-        return withContext(Dispatchers.Default) { mutex.withLock { v.recognize(pcm, phrases).joinToString(" ") { it.word } } }
+        if (ensureLoaded(s) == null) return null
+        return withContext(Dispatchers.Default) {
+            mutex.withLock {
+                val v = verifier ?: return@withLock null
+                runCatching { v.recognize(pcm, phrases).joinToString(" ") { it.word } }.getOrNull()
+            }
+        }
     }
 
     /** Words of [phrase] the loaded model cannot recognise (empty if unknown or not loaded). */

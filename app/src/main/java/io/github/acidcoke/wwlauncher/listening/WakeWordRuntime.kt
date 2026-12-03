@@ -49,6 +49,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import kotlin.math.sqrt
@@ -188,7 +189,7 @@ class WakeWordRuntime(
         words = desired.associateBy { it.id }
         val errors = HashMap<String, String>()
         for (w in desired) {
-            val signature = "${w.modelPath}#${w.modelVersion}#${w.manifestJson.hashCode()}"
+            val signature = modelSignature(w)
             if (loadedModels[w.id] == signature) {
                 engine.setConfig(w.id, configFor(w))
                 continue
@@ -220,6 +221,15 @@ class WakeWordRuntime(
         if (s.verificationEnabled) scope.launch { graph.verification.ensureLoaded(s) } else graph.verification.unload()
         updateStopActive()
         updateCapture()
+    }
+
+    /**
+     * Identifies the loaded model file. A custom model updated in place keeps its path and may
+     * keep an identical manifest, so the file's size and modification time are part of it.
+     */
+    private fun modelSignature(w: WakeWordEntity): String {
+        val file = if (w.modelPath.startsWith("asset:")) null else File(w.modelPath)
+        return "${w.modelPath}#${w.modelVersion}#${w.manifestJson.hashCode()}#${file?.length()}#${file?.lastModified()}"
     }
 
     private fun configFor(w: WakeWordEntity) = graph.wakeWords.detectorConfig(
@@ -344,7 +354,6 @@ class WakeWordRuntime(
         rejectSet.match(word.id, p.features)?.let { m ->
             record(p, entity(DetectionOutcome.REJECTED_REJECT_SET, "Sounds like false positive #${m.entryId} (distance %.1f)".format(m.distance)), s)
             graph.feedback.rejected(s)
-            onDetectionText("Ignored ${word.name}: matches a known false trigger")
             return
         }
         if (s.verificationEnabled && word.verifyEnabled) {
@@ -354,7 +363,6 @@ class WakeWordRuntime(
             if (outcome?.decision == VerifyOutcome.Decision.REJECT) {
                 record(p, entity(DetectionOutcome.REJECTED_VERIFIER, "Heard \"${outcome.text.ifEmpty { "?" }}\""), s)
                 graph.feedback.rejected(s)
-                onDetectionText("Ignored ${word.name}: heard \"${outcome.text}\"")
                 return
             }
         }
@@ -390,6 +398,14 @@ class WakeWordRuntime(
         lastDetectionId = id
         onDetectionText("${word.name} → ${target.label}")
         openStopWindow(s)
+        // "Not me" stays on the notification only for a while after this launch.
+        scope.launch {
+            delay(NOT_ME_WINDOW_MS)
+            if (lastDetectionId == id) {
+                lastDetectionId = null
+                onDetectionText(null)
+            }
+        }
     }
 
     private suspend fun handleStop(p: PendingDetection, s: AppSettings) {
@@ -406,7 +422,8 @@ class WakeWordRuntime(
                 DetectionEntity(wakeWordId = STOP_ID, ts = p.time, score = p.detection.score, peakScore = p.detection.peak,
                     cutoff = p.detection.cutoff, outcome = DetectionOutcome.STOP, detail = "Cancelled the launch"),
             )
-            onDetectionText("Cancelled and marked as a false positive")
+            lastDetectionId = null
+            onDetectionText(null)
         } else if (s.voiceAccessStop && voiceAccessActive) {
             val ok = withContext(Dispatchers.Main) { WakeAccessibilityService.pauseVoiceAccess() }
             if (ok) {
@@ -443,8 +460,26 @@ class WakeWordRuntime(
             awaitSamples(p.endSample + CLIP_AFTER)
             val pcm = if (s.saveClips && s.recordingConsent) ring.copyRange(p.endSample - CLIP_BEFORE, p.endSample + CLIP_AFTER) else null
             graph.clips.saveDetection(id, pcm, p.features)
+            maybeCleanup(s)
         }
         return id
+    }
+
+    @Volatile private var lastCleanup = 0L
+    @Volatile private var lastOverCapWarning = 0L
+
+    private suspend fun maybeCleanup(s: AppSettings) {
+        val now = System.currentTimeMillis()
+        if (now - lastCleanup < CLEANUP_INTERVAL_MS) return
+        lastCleanup = now
+        val r = graph.clips.cleanup(s.detectionRetentionDays, s.storageCapMb)
+        if (r.overCap && now - lastOverCapWarning > OVER_CAP_WARNING_MS) {
+            lastOverCapWarning = now
+            graph.notifications.alert(
+                "Recordings are almost full",
+                "Kept false-positive recordings are never deleted automatically. Export and delete them in Settings → Recordings.",
+            )
+        }
     }
 
     private suspend fun awaitSamples(target: Long) {
@@ -511,6 +546,9 @@ class WakeWordRuntime(
         private const val SAME_APP_MS = 2000L
         private const val SCORE_PUBLISH_FRAMES = 10L
         private const val PERIODIC_MS = 1000L
+        private const val NOT_ME_WINDOW_MS = 60_000L
+        private const val CLEANUP_INTERVAL_MS = 30L * 60 * 1000
+        private const val OVER_CAP_WARNING_MS = 24L * 60 * 60 * 1000
     }
 }
 

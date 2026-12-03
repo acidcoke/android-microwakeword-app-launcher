@@ -98,22 +98,39 @@ class ModelImporter(private val context: Context) {
     /** Finds a manifest and the model it names in a zip. */
     fun parseZip(bytes: ByteArray): ModelPackage {
         val entries = HashMap<String, ByteArray>()
+        val tooLarge = HashSet<String>()
         ZipInputStream(ByteArrayInputStream(bytes)).use { zin ->
             var total = 0L
             while (true) {
                 val e = zin.nextEntry ?: break
-                if (e.isDirectory) continue
-                val data = zin.readCapped(ModelValidator.MAX_MODEL_BYTES + 1)
+                val name = e.name.substringAfterLast('/')
+                // Only manifests and models are read; READMEs, images etc. are skipped unread.
+                val cap = when {
+                    e.isDirectory -> continue
+                    name.endsWith(".json", true) -> MAX_MANIFEST_BYTES
+                    name.endsWith(".tflite", true) -> ModelValidator.MAX_MODEL_BYTES
+                    else -> continue
+                }
+                val data = try {
+                    zin.readCapped(cap)
+                } catch (_: IOException) {
+                    tooLarge += name
+                    continue
+                }
                 total += data.size
                 if (total > MAX_ZIP_BYTES * 4) throw IOException("The zip is too large")
-                entries[e.name.substringAfterLast('/')] = data
+                entries[name] = data
             }
         }
         val manifests = entries.filterKeys { it.endsWith(".json", true) }
         for ((_, data) in manifests) {
             val text = data.decodeToString()
             val manifest = runCatching { ModelManifest.parse(text) }.getOrNull() ?: continue
-            val model = entries[manifest.model.substringAfterLast('/')] ?: continue
+            val modelName = manifest.model.substringAfterLast('/')
+            if (modelName in tooLarge) {
+                throw IOException("The model is larger than ${ModelValidator.MAX_MODEL_BYTES / 1024} KB")
+            }
+            val model = entries[modelName] ?: continue
             return ModelPackage(text, model)
         }
         throw IOException("The zip does not contain a microWakeWord manifest with its model")

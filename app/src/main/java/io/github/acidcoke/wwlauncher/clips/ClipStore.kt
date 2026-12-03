@@ -35,6 +35,13 @@ class ClipStore(context: Context, private val db: AppDatabase) {
         val clip = pcm?.takeIf { it.isNotEmpty() }?.let { detectionClip(id).also { f -> Wav.write(f, it) } }
         val feat = features?.takeIf { it.frames > 0 }?.let { detectionFeatures(id).also { f -> f.outputStream().buffered().use { o -> it.writeTo(o) } } }
         db.detections().setFiles(id, clip?.absolutePath, feat?.absolutePath)
+        // "Stop" / "Not me" can flag a detection before its clip is written (1 s after the
+        // detection): link the clip to that false-positive entry now.
+        if (clip != null) {
+            db.falsePositives().forDetection(id)?.takeIf { it.audioPath == null }?.let {
+                db.falsePositives().setFiles(it.id, clip.absolutePath, it.featurePath)
+            }
+        }
     }
 
     fun writeFeatures(file: File, features: FeatureMatrix) {

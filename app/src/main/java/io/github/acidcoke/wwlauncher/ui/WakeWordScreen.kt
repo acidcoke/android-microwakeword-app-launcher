@@ -229,14 +229,13 @@ class PracticeViewModel(app: Application, val id: String) : AndroidViewModel(app
         private set
 
     fun begin(cutoff: Float) {
-        val rt = graph.listening.runtime ?: return
         val s = PracticeSession(id, cutoff)
-        rt.practice = s
+        graph.listening.practice = s
         session = s
     }
 
     fun end() {
-        graph.listening.runtime?.let { if (it.practice === session) it.practice = null }
+        if (graph.listening.practice === session) graph.listening.practice = null
         session = null
     }
 
@@ -263,8 +262,9 @@ fun PracticeScreen(id: String, back: () -> Unit) {
     val w = data?.wakeWord
     val listening = status is io.github.acidcoke.wwlauncher.listening.ListeningStatus.Listening
 
-    LaunchedEffect(listening, w?.enabled) {
-        if (listening && w?.enabled == true && vm.session == null) vm.begin(w.cutoff)
+    // The session lives in the ListeningController, so it carries over to a restarted runtime.
+    LaunchedEffect(w?.id) {
+        if (w != null && vm.session == null) vm.begin(w.cutoff)
     }
     DisposableEffect(Unit) { onDispose { vm.end() } }
 

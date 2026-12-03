@@ -49,7 +49,10 @@ class KaldiVerifier(val modelDir: File) : Closeable {
     ): VerifyOutcome {
         val wake = wakePhrase?.takeIf { unknownWords(it).isEmpty() }
         val words = recognize(pcm, falsePhrases + listOfNotNull(wake))
-        return PhraseMatcher.decide(words, falsePhrases, wake, minConfidence, strict)
+        // Strict mode needs to hear the wake phrase. If the model cannot recognise it (words
+        // missing from its lexicon), strict would reject every real detection: never block the
+        // user's own wake word on that, fall back to the normal rule.
+        return PhraseMatcher.decide(words, falsePhrases, wake, minConfidence, strict && wake != null)
     }
 
     override fun close() = model.close()

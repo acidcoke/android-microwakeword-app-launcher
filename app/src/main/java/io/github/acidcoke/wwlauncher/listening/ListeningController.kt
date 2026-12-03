@@ -42,6 +42,17 @@ class ListeningController(private val app: Application, private val graph: AppGr
 
     val runtime: WakeWordRuntime? get() = runtimeFlow.value
 
+    /**
+     * The practice session, if the practice screen is open. Kept here, not in the runtime, so
+     * it survives a restart of listening or a switch of host (a new runtime picks it up).
+     */
+    @Volatile
+    var practice: PracticeSession? = null
+        set(value) {
+            field = value
+            runtimeFlow.value?.practice = value
+        }
+
     private var host: ListeningHost? = null
     private var assistant: AssistantService? = null
     private var recentDetection: String? = null
@@ -113,6 +124,7 @@ class ListeningController(private val app: Application, private val graph: AppGr
                 onStatus = { s -> main.launch { onRuntimeStatus(s) } },
                 onDetectionText = { text -> main.launch { recentDetection = text; graph.notifications.updateListening(_status.value, text) } },
             )
+            rt.practice = practice
             runtimeFlow.value = rt
             rt.start()
         }

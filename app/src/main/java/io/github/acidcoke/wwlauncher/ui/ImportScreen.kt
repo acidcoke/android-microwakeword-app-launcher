@@ -85,6 +85,8 @@ class ImportViewModel(app: Application) : AndroidViewModel(app) {
         busy = true
         try {
             install(p, existing.id)
+        } catch (e: Exception) {
+            error = e.message ?: e.javaClass.simpleName
         } finally {
             busy = false
         }

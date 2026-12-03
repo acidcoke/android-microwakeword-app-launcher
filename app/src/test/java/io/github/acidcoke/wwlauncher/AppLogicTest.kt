@@ -95,4 +95,30 @@ class AppLogicTest {
         assertTrue(p.manifestJson.contains("Hey Jarvis"))
         assertEquals(File(dir, "hey_jarvis.tflite").length().toInt(), p.modelBytes.size)
     }
+
+    @Test
+    fun largeUnrelatedFilesInTheZipAreSkipped() {
+        val dir = File("src/main/assets/wakeword")
+        val zip = ByteArrayOutputStream().also { out ->
+            ZipOutputStream(out).use { z ->
+                z.putNextEntry(ZipEntry("training_curve.png")); z.write(ByteArray(2 * 1024 * 1024)); z.closeEntry()
+                z.putNextEntry(ZipEntry("alexa.json")); z.write(File(dir, "alexa.json").readBytes()); z.closeEntry()
+                z.putNextEntry(ZipEntry("alexa.tflite")); z.write(File(dir, "alexa.tflite").readBytes()); z.closeEntry()
+            }
+        }.toByteArray()
+        assertTrue(ModelImporter.parseZip(zip).manifestJson.contains("Alexa"))
+    }
+
+    @Test
+    fun oversizedModelInTheZipIsReported() {
+        val dir = File("src/main/assets/wakeword")
+        val zip = ByteArrayOutputStream().also { out ->
+            ZipOutputStream(out).use { z ->
+                z.putNextEntry(ZipEntry("alexa.json")); z.write(File(dir, "alexa.json").readBytes()); z.closeEntry()
+                z.putNextEntry(ZipEntry("alexa.tflite")); z.write(ByteArray(2 * 1024 * 1024)); z.closeEntry()
+            }
+        }.toByteArray()
+        val e = runCatching { ModelImporter.parseZip(zip) }.exceptionOrNull()
+        assertTrue(e?.message, e?.message?.contains("larger than") == true)
+    }
 }

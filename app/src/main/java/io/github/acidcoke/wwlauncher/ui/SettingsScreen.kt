@@ -131,8 +131,13 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
         refreshStorage()
     }
 
-    fun cleanup() = viewModelScope.launch {
-        val s = settings.value
+    /** Stores the new retention / storage limit first, then cleans up with exactly those values. */
+    fun updateAndCleanup(transform: (AppSettings) -> AppSettings) = viewModelScope.launch {
+        graph.settings.update(transform)
+        cleanupWith(graph.settings.current())
+    }
+
+    private suspend fun cleanupWith(s: AppSettings) {
         val r = graph.clips.cleanup(s.detectionRetentionDays, s.storageCapMb)
         refreshStorage()
         if (r.overCap) message = "Recordings are close to the storage limit. Kept false-positive clips are never deleted automatically: export and delete them."
@@ -251,8 +256,8 @@ fun SettingsScreen(back: () -> Unit) {
             SectionHeader("Recordings")
             SwitchRow("Keep recordings of detections", s.saveClips && s.recordingConsent, { v -> vm.update { it.copy(saveClips = v, recordingConsent = v || it.recordingConsent) } },
                 subtitle = "Stored only on this device, for review and for improving models. False triggers are kept until you delete them.")
-            LabeledSlider("Delete ordinary detections after", s.detectionRetentionDays.toFloat(), 1f..60f, { "${it.toInt()} days" }) { v -> vm.update { it.copy(detectionRetentionDays = v.toInt()) }; vm.cleanup() }
-            LabeledSlider("Storage limit", s.storageCapMb.toFloat(), 50f..1000f, { "${it.toInt()} MB" }) { v -> vm.update { it.copy(storageCapMb = v.toInt()) }; vm.cleanup() }
+            LabeledSlider("Delete ordinary detections after", s.detectionRetentionDays.toFloat(), 1f..60f, { "${it.toInt()} days" }) { v -> vm.updateAndCleanup { it.copy(detectionRetentionDays = v.toInt()) } }
+            LabeledSlider("Storage limit", s.storageCapMb.toFloat(), 50f..1000f, { "${it.toInt()} MB" }) { v -> vm.updateAndCleanup { it.copy(storageCapMb = v.toInt()) } }
             InfoText("Using ${vm.storageBytes / 1_000_000} MB.")
             ButtonRow {
                 OutlinedButton(onClick = { export.launch("wakeword-training.zip") }) { Text("Export for training") }
