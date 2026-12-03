@@ -22,7 +22,7 @@ Everything runs on the device. Nothing needs a network connection or a Home Assi
 | Wake word library | Bundled models (okay_nabu, hey_jarvis, hey_mycroft) **plus custom wake words** installed by the user (see §13). |
 | Per-wake-word settings | Enabled, probability cutoff, sliding window size, cooldown, and the action to run. |
 | Actions | v1: launch an app picked from the installed launcher apps (direct mode). Later: "listen for command" (§6). |
-| False-positive handling | "Not me" button on the detection notification and in the history; stores the clip, adds it to a reject set, and can tune the threshold (see §7). |
+| False-positive handling | An editable **false-positive list** in settings: captured from "Not me" / undo / "Stop", recorded, imported or typed by the user (see §7.2). |
 | Detection history | Time, wake word, peak score, action taken, outcome (launched / rejected / flagged). Clips can be played back. |
 | Microphone | Selectable input: built-in, wired/USB, Bluetooth headset, with automatic fallback (see §14.1). |
 | Conditions | Optional: only while charging, only while the screen is on, pause during calls, quiet hours. Wake words **stay active while media plays** (echo cancellation, §14.2). |
@@ -185,9 +185,32 @@ microWakeWord models can't realistically be retrained on the phone, so suppressi
    cutoff should sit.
 5. **Context rules:** no "ignore while media is playing" rule, because the user must still be heard over music.
    Echo cancellation (§14.2) removes the phone's own playback instead.
-6. **Export:** zip of WAV files for retraining the model offline (see §7.2).
+6. **Export:** zip of WAV files for retraining the model offline (see §7.3).
 
-### 7.2 Keeping false-positive recordings for model training
+### 7.2 False-positive list in settings
+False positives are a **list the user can see and edit**, not only something collected in the background.
+Settings → wake word → *False positives* (plus one global list for entries that apply to all wake words).
+
+Each entry has a **label**, **source**, **applies to** (one wake word / several / all), an **on/off switch**, play, rename and delete.
+Entries can come from:
+
+| Source | How |
+|---|---|
+| Captured | Added automatically when a detection is flagged ("Not me", undo, "Stop"). |
+| Recorded | "Record false trigger": the user records the sound or phrase (up to 5 s) with the selected mic (§14.1). Example: "okay, no problem" for `okay_nabu`. |
+| Imported | Audio file through SAF (WAV/MP3/OGG/M4A, decoded and resampled to 16 kHz mono). Example: a TV jingle or a podcast intro. |
+| Typed *(experimental)* | The user types a phrase, and Android `TextToSpeech.synthesizeToFile()` turns it into audio (resampled to 16 kHz). It's weaker than real recordings because a synthetic voice differs from the real source, so it's labelled as such. |
+
+What happens with every entry:
+1. Run it through the frontend → store its feature sequence in the **reject set** (§7, step 3).
+2. **Test button:** run the entry through the wake word model and show its peak score next to the cutoff
+   ("would trigger: yes/no"). The user sees at once whether this sound is a problem at the current sensitivity.
+3. All entries, whatever their source, are included in the training export (§7.3) as negatives.
+
+Checks: when an entry is added, it's checked against the stored true positives. If it would also block the user's own
+wake word, warn ("this sample is very close to your wake word and may block real detections").
+
+### 7.3 Keeping false-positive recordings for model training
 False-positive recordings are training data, so they are **kept** and not auto-deleted:
 - **Kept until the user deletes them:** every clip flagged as a false positive (via "Not me", undo or "Stop").
   Save a longer clip than for normal detections: about 3 s before and 1 s after the peak.
@@ -235,7 +258,8 @@ The same pattern applies here:
 WakeWord(id, name, modelPath, manifestJson, cutoff, windowSize, cooldownMs, enabled, mode = DIRECT)
 Binding(id, wakeWordId UNIQUE, packageName, activityName?)   // N wake words → 1 app allowed
 Detection(id, wakeWordId, ts, peakScore, clipPath, outcome, micDeviceType, mediaPlaying, aecOn, pinned)
-FalsePositive(id, detectionId, wakeWordId, featurePath, ts)
+FalsePositive(id, label, source[CAPTURED|RECORDED|IMPORTED|TYPED], detectionId?, audioPath, featurePath, enabled, ts, text?)
+FalsePositiveWakeWord(falsePositiveId, wakeWordId?)   // null wakeWordId = applies to all
 
 // later, for command mode
 IntentTemplate(id, intentName, sentence)
@@ -401,7 +425,7 @@ Users can install their own microWakeWord models next to the bundled ones.
     frequency bands the model uses, so detection gets worse.
   So show a warning in the UI and test it. BLE Audio and USB mics don't have this problem.
 - Store the chosen device by type + product name (IDs change between connections).
-- Each saved recording stores which mic it came from (§7.2), so models can be improved per mic.
+- Each saved recording stores which mic it came from (§7.3), so models can be improved per mic.
 
 ### 14.2 Echo cancellation (staying audible while media plays)
 **What it does:** acoustic echo cancellation (AEC) uses the audio the phone itself is playing as a
