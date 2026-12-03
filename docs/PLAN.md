@@ -26,7 +26,7 @@ Everything runs on the device. Nothing needs a network connection or a Home Assi
 | Detection history | Time, wake word, peak score, action taken, outcome (launched / rejected / flagged). Clips can be played back. |
 | Microphone | Selectable input: built-in, wired/USB, Bluetooth headset, with automatic fallback (see §14.1). |
 | Conditions | Optional: only while charging, only while the screen is on, pause during calls, quiet hours. Wake words **stay active while media plays** (echo cancellation, §14.2). |
-| Export | False-positive recordings are **kept** (§7.2) and exported, together with true positives, as WAV files for improving custom models with the microWakeWord training notebook. |
+| Export | False-positive recordings are **kept** (§7.3) and exported, together with true positives, as WAV files for improving custom models with the microWakeWord training notebook. |
 
 ## 3. Architecture
 
