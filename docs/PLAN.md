@@ -36,7 +36,7 @@ Everything runs on the device. Nothing needs a network connection or a Home Assi
 :core:audio     AudioRecord capture, mic selection, echo cancellation, ring buffer, VAD gate
 :core:wakeword  Feature frontend (JNI) + streaming TFLite inference + detection logic
 :core:intents   (later) Template parser + matcher + slot lists (app names)
-:core:kaldi     Vosk (Kaldi) grammar recogniser: v1 checks typed false-positive phrases (§7.4); later used for command mode
+:core:kaldi     Vosk (Kaldi) grammar recogniser: optional typed false-positive phrase check (§7.4); later used for command mode
 ```
 
 The runtime flow:
@@ -199,7 +199,7 @@ Entries can come from:
 | Captured | Added automatically when a detection is flagged ("Not me", undo, "Stop"). |
 | Recorded | "Record false trigger": the user records the sound or phrase (up to 5 s) with the selected mic (§14.1). Example: "okay, no problem" for `okay_nabu`. |
 | Imported | Audio file through SAF (WAV/MP3/OGG/M4A, decoded and resampled to 16 kHz mono). Example: a TV jingle or a podcast intro. |
-| **Typed phrase** | The user types a phrase (e.g. "okay no problem"). It is matched by a **Kaldi** speech recogniser with a fixed list of allowed phrases, as a second check after the wake word fires (§7.4). |
+| **Typed phrase** | The user types a phrase (e.g. "okay no problem"). If the optional verification is on, it is matched by a **Kaldi** speech recogniser with a fixed list of allowed phrases, as a second check after the wake word fires (§7.4). |
 
 What happens with every **audio** entry (captured, recorded, imported):
 1. Run it through the frontend → store its feature sequence in the **reject set** (§7, step 3).
@@ -254,8 +254,16 @@ The same pattern applies here:
 - Before bundling `stop.tflite`, check its licence. The ESPHome model repository is Apache-2.0, but this
   file is hosted in a release of `kahrendt/microWakeWord`.
 
-### 7.4 Typed false-positive phrases matched with Kaldi
-A second check that runs **only when a wake word fires**. It uses a Kaldi speech recogniser restricted to a fixed list of
+### 7.4 Typed false-positive phrases matched with Kaldi (optional)
+**Optional, off by default.** Setting *"Verify detections with speech recognition"*, globally and per wake word.
+- **Off** (default): no Kaldi model is downloaded or loaded, there's no extra latency, and no memory is used. Typed phrases can still be
+  entered but are greyed out with "needs verification turned on". Audio entries (§7.2) keep working as before.
+- **On:** the first time, the app asks to download or import the Kaldi model for the chosen language. Then the check below runs
+  for every wake word that has verification on.
+- If verification is on but the model is missing or fails to load, the app accepts detections without the check (never blocks
+  the user's wake word) and shows a warning.
+
+When enabled, it is a second check that runs **only when a wake word fires**. It uses a Kaldi speech recogniser restricted to a fixed list of
 allowed phrases (the same idea as OHF's Kaldi-based *Speech-to-Phrase*).
 
 **Engine:** [Vosk](https://alphacephei.com/vosk/) (`com.alphacephei:vosk-android`, Apache-2.0), an offline
@@ -300,7 +308,8 @@ WakeWord(id, name, modelPath, manifestJson, cutoff, windowSize, cooldownMs, enab
 Binding(id, wakeWordId UNIQUE, packageName, activityName?)   // N wake words → 1 app allowed
 Detection(id, wakeWordId, ts, peakScore, clipPath, outcome, micDeviceType, mediaPlaying, aecOn, pinned)
 FalsePositive(id, label, source[CAPTURED|RECORDED|IMPORTED|TYPED], detectionId?, audioPath?, featurePath?, text?, language?, enabled, ts)
-WakeWord.spokenAs (text for the Kaldi grammar), KaldiModel(language, path, version)
+WakeWord.spokenAs (text for the Kaldi grammar), WakeWord.verifyEnabled, KaldiModel(language, path, version)
+// DataStore: verificationEnabled (global, default false), verificationLanguage, strictMode
 FalsePositiveWakeWord(falsePositiveId, wakeWordId?)   // null wakeWordId = applies to all
 
 // later, for command mode
