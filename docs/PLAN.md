@@ -36,7 +36,7 @@ Everything runs on the device. Nothing needs a network connection or a Home Assi
 :core:audio     AudioRecord capture, mic selection, echo cancellation, ring buffer, VAD gate
 :core:wakeword  Feature frontend (JNI) + streaming TFLite inference + detection logic
 :core:intents   (later) Template parser + matcher + slot lists (app names)
-:core:stt       (later) Speech-to-text adapter (Android SpeechRecognizer on-device / Vosk)
+:core:kaldi     Vosk (Kaldi) grammar recogniser: v1 checks typed false-positive phrases (§7.4); later used for command mode
 ```
 
 The runtime flow:
@@ -199,13 +199,16 @@ Entries can come from:
 | Captured | Added automatically when a detection is flagged ("Not me", undo, "Stop"). |
 | Recorded | "Record false trigger": the user records the sound or phrase (up to 5 s) with the selected mic (§14.1). Example: "okay, no problem" for `okay_nabu`. |
 | Imported | Audio file through SAF (WAV/MP3/OGG/M4A, decoded and resampled to 16 kHz mono). Example: a TV jingle or a podcast intro. |
-| Typed *(experimental)* | The user types a phrase, and Android `TextToSpeech.synthesizeToFile()` turns it into audio (resampled to 16 kHz). It's weaker than real recordings because a synthetic voice differs from the real source, so it's labelled as such. |
+| **Typed phrase** | The user types a phrase (e.g. "okay no problem"). It is matched by a **Kaldi** speech recogniser with a fixed list of allowed phrases, as a second check after the wake word fires (§7.4). |
 
-What happens with every entry:
+What happens with every **audio** entry (captured, recorded, imported):
 1. Run it through the frontend → store its feature sequence in the **reject set** (§7, step 3).
 2. **Test button:** run the entry through the wake word model and show its peak score next to the cutoff
    ("would trigger: yes/no"). The user sees at once whether this sound is a problem at the current sensitivity.
-3. All entries, whatever their source, are included in the training export (§7.3) as negatives.
+3. All audio entries are included in the training export (§7.3) as negatives.
+
+**Typed phrases** go through the Kaldi check instead (§7.4). Their test button lets the user say the phrase once and shows
+whether Kaldi recognises it.
 
 Checks: when an entry is added, it's checked against the stored true positives. If it would also block the user's own
 wake word, warn ("this sample is very close to your wake word and may block real detections").
@@ -251,6 +254,44 @@ The same pattern applies here:
 - Before bundling `stop.tflite`, check its licence. The ESPHome model repository is Apache-2.0, but this
   file is hosted in a release of `kahrendt/microWakeWord`.
 
+### 7.4 Typed false-positive phrases matched with Kaldi
+A second check that runs **only when a wake word fires**. It uses a Kaldi speech recogniser restricted to a fixed list of
+allowed phrases (the same idea as OHF's Kaldi-based *Speech-to-Phrase*).
+
+**Engine:** [Vosk](https://alphacephei.com/vosk/) (`com.alphacephei:vosk-android`, Apache-2.0), an offline
+Kaldi wrapper for Android. Its `Recognizer(model, 16000f, grammarJson)` accepts a list of allowed phrases, so recognition can only
+choose between those phrases and `[unk]`. That makes it fast and accurate for this job. Small models are about 40–50 MB per language
+(English, German, …) and are **downloaded or imported on demand**, not bundled.
+
+**Flow on each detection:**
+1. Take the ring-buffer audio around the peak: about 2.5 s before (configurable, long enough for the phrase) and 0.3 s after.
+2. Grammar = this wake word's enabled typed phrases + global typed phrases + the wake word's own phrase (when its words are in the
+   model's vocabulary, see below) + `"[unk]"`.
+3. Run Vosk on that audio (with `setWords(true)` for word confidences).
+4. Decide:
+   - Result is a **false-positive phrase** with average confidence ≥ threshold → **reject**, log it as a false positive
+     (the clip is kept, §7.3), with optional quiet feedback.
+   - Result is the wake word, `[unk]` or low confidence → **accept** and launch.
+   - Optional **strict mode:** accept only when the wake word phrase itself is recognised.
+5. Latency budget: ≤ 300 ms on a mid-range phone (Vosk on 3 s of audio with a tiny grammar). Measure it. If it's too slow,
+   feed the ring buffer into the recogniser continuously while any wake word score is rising, instead of starting after the peak.
+
+**Vocabulary:** grammar words must exist in the Vosk model's lexicon.
+- Typed phrases: when a phrase is saved, check each word against the model vocabulary. Mark unknown words and suggest
+  respelling them with known words that sound the same.
+- Wake word phrases: names like "nabu", "jarvis" and "mycroft" may be missing. Each wake word gets an editable
+  "spoken as" field (e.g. `okay nah boo`). If it can't be expressed, leave it out of the grammar. Rejection still works,
+  because false-positive phrases compete with `[unk]`.
+
+**Language:** the Kaldi model language is chosen in settings and defaults to the system language. A wake word's typed phrases are
+tied to one language.
+
+**Cost:** nothing runs between detections. The model is loaded lazily and kept in memory while any typed phrase is enabled
+(about 50–100 MB RAM. Measure it, and offer "unload when idle" on low-RAM phones).
+
+**Reuse later:** the same Vosk + grammar stage is the speech-to-text engine for command mode (§6.2). Template sentences
+expand into a Kaldi grammar, so the original "classical intent matching" idea builds on this work.
+
 ## 8. Data model (Room)
 
 ```
@@ -258,7 +299,8 @@ The same pattern applies here:
 WakeWord(id, name, modelPath, manifestJson, cutoff, windowSize, cooldownMs, enabled, mode = DIRECT)
 Binding(id, wakeWordId UNIQUE, packageName, activityName?)   // N wake words → 1 app allowed
 Detection(id, wakeWordId, ts, peakScore, clipPath, outcome, micDeviceType, mediaPlaying, aecOn, pinned)
-FalsePositive(id, label, source[CAPTURED|RECORDED|IMPORTED|TYPED], detectionId?, audioPath, featurePath, enabled, ts, text?)
+FalsePositive(id, label, source[CAPTURED|RECORDED|IMPORTED|TYPED], detectionId?, audioPath?, featurePath?, text?, language?, enabled, ts)
+WakeWord.spokenAs (text for the Kaldi grammar), KaldiModel(language, path, version)
 FalsePositiveWakeWord(falsePositiveId, wakeWordId?)   // null wakeWordId = applies to all
 
 // later, for command mode
@@ -275,7 +317,7 @@ Settings such as global conditions and onboarding state go in DataStore.
 | **0 – Spike** | Vendor HA's `microwakeword` module + one bundled model; add a probability callback; replay a WAV in an instrumented test; compare scores against Python `micro-wake-word` | Android scores are within ±1 quantisation step of the Python reference for the same audio |
 | **1 – MVP** | Default-assistant service, one wake word, app picker, launch from the session, lock-screen flow (§12.2), mic-sharing test matrix (§12.3) | Fully hands-free: the screen is off and locked (Smart Lock / face), the user says the wake word, and the app opens with no touch |
 | **2 – Multi + custom wake words** | N models, arbiter, custom wake word install and validation (§13), per-word settings, live score meter, practice mode | 3 models run together with no extra CPU cost from features (measure it) |
-| **3 – False positives** | Ring buffer clips, history, "Not me", DTW reject set, export | A flagged TV clip no longer triggers when replayed |
+| **3 – False positives** | Ring buffer clips, history, "Not me", false-positive list, DTW reject set, Kaldi typed-phrase check (§7.4), export | A flagged TV clip no longer triggers when replayed |
 | **4 – Polish** | Conditions, battery tuning (VAD gating), onboarding, OEM-killer guidance, Play policy text | Battery use over 24 h is measured and documented |
 | *Later – Command mode* | STT adapter, template engine, aliases UI (§6.2) | "hey jarvis … open maps" launches Maps; matcher unit tests pass |
 
@@ -296,7 +338,8 @@ Settings such as global conditions and onboarding state go in DataStore.
 - Background launch policy keeps tightening. Watch each new Android release.
 - Google Play policy for always-on mic apps: needs a prominent disclosure and a justification
   for the foreground service type.
-- Command mode risks (STT choice, mic handoff) are deferred with the feature (§6.2).
+- Kaldi check (§7.4): latency on low-end phones, RAM use, vocabulary gaps for invented wake word names.
+- Command mode risks (mic handoff) are deferred with the feature (§6.2). The STT engine is Vosk/Kaldi (§7.4).
 
 ## 12. Accessibility and hands-free (must have)
 
