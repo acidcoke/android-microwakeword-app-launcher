@@ -202,9 +202,8 @@ The same pattern applies here:
   1. **Within about 8 s (configurable) of one of our launches** → undo the launch (below).
   2. **While Voice Access is listening** → pause Voice Access (§12.5).
   If both apply, undo the launch first.
-- By default the model runs only in those two windows, so its low cutoff causes no false triggers the rest of the time.
-  Setting **"Always listen for Stop"** keeps it running continuously. A detection outside both windows then does nothing
-  except log it, so the user can see how often it would have fired falsely and raise its cutoff if needed.
+- The model runs only in those two windows, so its low cutoff causes no false triggers and costs no CPU
+  the rest of the time.
 - When "Stop" is heard within the window:
   1. Go to the home screen (`ACTION_MAIN` + `CATEGORY_HOME`). We can't close another app or press Back in it
      without an AccessibilityService, so returning home is the realistic "undo".
