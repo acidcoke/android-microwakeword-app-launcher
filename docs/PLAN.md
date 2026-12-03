@@ -71,20 +71,19 @@ bit for bit**, or accuracy collapses.
 
 ### 4.2 Inference
 Streaming models keep internal state across calls (they use `VAR_HANDLE`,
-`READ_VARIABLE` and `ASSIGN_VARIABLE` ops). There are two options:
+`READ_VARIABLE` and `ASSIGN_VARIABLE` ops).
 
-1. **LiteRT / TFLite Java `Interpreter`**: easiest to integrate. It needs resource-variable
-   support, and whether that works with these exact ops has to be checked first.
-2. **TFLite Micro through the NDK**: the same runtime ESPHome uses, so its behaviour is
-   known. It costs more build work.
-
-→ **Phase 0 spike** decides between them. Each model's input is
+**Decision: TFLite Micro compiled with the NDK**, the same approach as the Home Assistant Android app
+(see [HA_REFERENCE.md](HA_REFERENCE.md)). Start by vendoring HA's Apache-2.0
+`microwakeword` module (CMake + frontend + engine + JNI), then extend it to expose
+per-inference probabilities and recent feature frames. Each model's input is
 `[1, stride, 40]`, where `stride` is the `feature_step_size` from its manifest
 (often 3). The output is a uint8 probability (÷255).
 
 ### 4.3 Detection logic (per model)
 - Average the last `sliding_window_size` probabilities and fire when the average is ≥ `probability_cutoff`.
-- After a detection, apply a cooldown (about 2 s) and reset the model state (or skip N frames).
+- After a detection, apply a cooldown (about 2 s: skip 200 chunks) and call `reset()` on the engine, as HA does.
+- Warm up each new engine with about 4 s of seeded low-level noise, as HA does, so the noise filter is primed.
 - `DetectionArbiter`: if several models fire within about 300 ms, keep the one
   with the highest normalised score.
 
@@ -176,7 +175,7 @@ Settings such as global conditions and onboarding state go in DataStore.
 
 | Phase | Scope | Done when |
 |---|---|---|
-| **0 – Spike** | NDK microfrontend + one bundled model; replay a WAV in an instrumented test; compare scores against Python `micro-wake-word` | Android scores are within ±1 quantisation step of the Python reference for the same audio |
+| **0 – Spike** | Vendor HA's `microwakeword` module + one bundled model; add a probability callback; replay a WAV in an instrumented test; compare scores against Python `micro-wake-word` | Android scores are within ±1 quantisation step of the Python reference for the same audio |
 | **1 – MVP** | Foreground service, one wake word, app picker, launch through `SYSTEM_ALERT_WINDOW`, notification | The phone launches the chosen app from the lock screen or background |
 | **2 – Multi wake word** | Shared frontend, N models, arbiter, model import, per-word settings, live score meter | 3 models run together with no extra CPU cost from features (measure it) |
 | **3 – False positives** | Ring buffer clips, history, "Not me", DTW reject set, export | A flagged TV clip no longer triggers when replayed |
@@ -192,7 +191,8 @@ Settings such as global conditions and onboarding state go in DataStore.
 
 ## 11. Risks and open questions
 
-- Whether the TFLite Java runtime runs streaming resource-variable models (decided in Phase 0).
+- ~~Which runtime to use~~: decided, TFLM via the NDK (proven by the HA app).
+- Default assistant vs. overlay permission: which one launches apps more reliably across OEMs (test both in Phase 1).
 - Background launch policy keeps tightening. Watch each new Android release.
 - Google Play policy for always-on mic apps: needs a prominent disclosure and a justification
   for the foreground service type.
