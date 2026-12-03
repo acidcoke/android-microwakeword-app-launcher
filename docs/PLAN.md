@@ -9,8 +9,9 @@ experiments, the user can:
 
 - configure **several wake words**, each with its own sensitivity and action;
 - **flag false positives**, so the same kind of sound is suppressed later;
-- route detections through **classical intent matching** (sentence templates),
-  so either the wake word itself or a short spoken command after it picks the app.
+- map each wake word straight to an app (**direct mode**). This is the only mode in v1.
+  A spoken-command mode with classical intent matching ("hey jarvis … open maps")
+  is planned for later (see §6).
 
 Everything runs on the device. Nothing needs a network connection or a Home Assistant server.
 
@@ -20,7 +21,7 @@ Everything runs on the device. Nothing needs a network connection or a Home Assi
 |---|---|
 | Wake word library | Import microWakeWord models (`.tflite` + ESPHome-style `.json` manifest) from a file or URL; ship 1–2 bundled defaults. |
 | Per-wake-word settings | Enabled, probability cutoff, sliding window size, cooldown, and the action to run. |
-| Actions | Launch an app (picked from installed launcher apps), or "listen for command" (intent mode, see §6). |
+| Actions | v1: launch an app picked from the installed launcher apps (direct mode). Later: "listen for command" (§6). |
 | False-positive handling | "Not me" button on the detection notification and in the history; stores the clip, adds it to a reject set, and can tune the threshold (see §7). |
 | Detection history | Time, wake word, peak score, action taken, outcome (launched / rejected / flagged). Clips can be played back. |
 | Conditions | Optional: only while charging, only while the screen is on, pause during calls or media playback, quiet hours. |
@@ -33,8 +34,8 @@ Everything runs on the device. Nothing needs a network connection or a Home Assi
 :core:data      Room DB + DataStore (wake words, bindings, intents, history, false positives)
 :core:audio     AudioRecord capture, ring buffer, VAD gate
 :core:wakeword  Feature frontend (JNI) + streaming TFLite inference + detection logic
-:core:intents   Template parser + matcher + slot lists (app names)
-:core:stt       Speech-to-text adapter (Android SpeechRecognizer on-device / Vosk), intent mode only
+:core:intents   (later) Template parser + matcher + slot lists (app names)
+:core:stt       (later) Speech-to-text adapter (Android SpeechRecognizer on-device / Vosk)
 ```
 
 The runtime flow:
@@ -48,7 +49,7 @@ AudioRecord (16 kHz, mono, PCM16, VOICE_RECOGNITION)
          ├─► WakeWordModel #2 ...                                       ├─► DetectionArbiter
          └─► WakeWordModel #n ...                                       ┘     │
                                                                               ▼
-                                          FalsePositiveFilter ─► IntentRouter ─► ActionExecutor
+                                          FalsePositiveFilter ─► BindingResolver ─► AppLauncher
 ```
 
 The **foreground service** (`foregroundServiceType="microphone"`) owns the pipeline.
@@ -106,14 +107,26 @@ per-inference probabilities and recent feature frames. Each model's input is
 
 Suggested minimum SDK: 26. Target SDK: latest.
 
-## 6. Intent matching
+## 6. Wake word → app mapping
 
-Two modes per wake word. The user picks one:
+### 6.1 v1: direct mode (in scope)
+Each wake word is bound straight to one app ("hey_jarvis" → Spotify). Several wake
+words can point to different apps, or to the same app.
 
-- **Direct mode:** the wake word is bound straight to an app ("hey_jarvis" → Spotify).
-  The wake word id acts as the intent name, so the router has a single code path.
-- **Command mode:** after the wake word, record up to about 5 s (end on VAD silence),
-  run STT, and match the text against templates:
+- `BindingResolver` looks up the `Binding` for the detected wake word id. If the binding
+  is missing or the app was uninstalled, show a notification instead of failing silently.
+- `AppLauncher` calls `getLaunchIntentForPackage(pkg)` and adds `FLAG_ACTIVITY_NEW_TASK`, then
+  launches through whichever background-launch path is chosen (§5).
+- App picker: a list of `ACTION_MAIN`/`CATEGORY_LAUNCHER` activities with icon and label,
+  plus search. A `PACKAGE_REMOVED` receiver flags bindings that no longer resolve.
+- No STT and no extra audio capture after the wake word: the mic stays with the
+  wake word engine, and latency is only the detection plus the app launch.
+- Keep a `mode` column on `WakeWord` (always `DIRECT` in v1) so command mode can be added
+  later without a destructive migration.
+
+### 6.2 Later: command mode (out of scope for v1)
+After the wake word, record up to about 5 s (end on VAD silence),
+run STT, and match the text against templates:
 
 ```yaml
 intents:
@@ -135,6 +148,9 @@ lists:
 - Users can add aliases ("music" → Spotify) and custom sentences in the UI.
 - If nothing matches, play an error earcon and show a toast. This counts as an implicit
   "maybe a false positive" signal in the history.
+- Open questions for later: STT engine (on-device `SpeechRecognizer` depends on the device;
+  Vosk is consistent but adds about 50 MB per language) and handing the mic over from the
+  wake word engine to STT.
 
 ## 7. False positives
 
@@ -162,12 +178,16 @@ would have been rejected.
 ## 8. Data model (Room)
 
 ```
-WakeWord(id, name, modelPath, manifestJson, cutoff, windowSize, cooldownMs, enabled, mode)
-Binding(id, wakeWordId, intentName?, actionType, packageName?, extras?)
+// v1
+WakeWord(id, name, modelPath, manifestJson, cutoff, windowSize, cooldownMs, enabled, mode = DIRECT)
+Binding(id, wakeWordId, packageName, activityName?)
+Detection(id, wakeWordId, ts, peakScore, clipPath, outcome)
+FalsePositive(id, detectionId, wakeWordId, featurePath, ts)
+
+// later, for command mode
 IntentTemplate(id, intentName, sentence)
 SlotValue(id, listName, phrase, value)          // app aliases
-Detection(id, wakeWordId, ts, peakScore, clipPath, transcript?, outcome)
-FalsePositive(id, detectionId, wakeWordId, featurePath, ts)
+Detection.transcript
 ```
 Settings such as global conditions and onboarding state go in DataStore.
 
@@ -179,14 +199,15 @@ Settings such as global conditions and onboarding state go in DataStore.
 | **1 – MVP** | Foreground service, one wake word, app picker, launch through `SYSTEM_ALERT_WINDOW`, notification | The phone launches the chosen app from the lock screen or background |
 | **2 – Multi wake word** | Shared frontend, N models, arbiter, model import, per-word settings, live score meter | 3 models run together with no extra CPU cost from features (measure it) |
 | **3 – False positives** | Ring buffer clips, history, "Not me", DTW reject set, export | A flagged TV clip no longer triggers when replayed |
-| **4 – Intent mode** | STT adapter, template engine, aliases UI | "hey jarvis … open maps" launches Maps; matcher unit tests pass |
-| **5 – Polish** | Conditions, battery tuning (VAD gating), onboarding, OEM-killer guidance, Play policy text | Battery use over 24 h is measured and documented |
+| **4 – Polish** | Conditions, battery tuning (VAD gating), onboarding, OEM-killer guidance, Play policy text | Battery use over 24 h is measured and documented |
+| *Later – Command mode* | STT adapter, template engine, aliases UI (§6.2) | "hey jarvis … open maps" launches Maps; matcher unit tests pass |
 
 ## 10. Testing
 
 - **Golden-audio tests:** a WAV corpus (positive, negative, noisy) is replayed through the full
   pipeline on the JVM or an emulator, and detections are asserted with frame accuracy.
-- **Matcher unit tests:** a table of utterances mapped to the intent and slot each should produce.
+- **Binding tests:** wake word id → launch intent, including an uninstalled app and a missing binding.
+- *(Later)* **Matcher unit tests:** a table of utterances mapped to the intent and slot each should produce.
 - **Performance:** CPU per inference and total power draw (Battery Historian) on a low-end device.
 
 ## 11. Risks and open questions
@@ -196,5 +217,4 @@ Settings such as global conditions and onboarding state go in DataStore.
 - Background launch policy keeps tightening. Watch each new Android release.
 - Google Play policy for always-on mic apps: needs a prominent disclosure and a justification
   for the foreground service type.
-- STT in command mode: on-device `SpeechRecognizer` depends on the device. Vosk is
-  consistent but adds about 50 MB per language.
+- Command mode risks (STT choice, mic handoff) are deferred with the feature (§6.2).
