@@ -249,6 +249,7 @@ Settings such as global conditions and onboarding state go in DataStore.
 
 - ~~Which runtime to use~~: decided, TFLM via the NDK (proven by the HA app).
 - Default assistant vs. overlay permission: which one launches apps more reliably across OEMs (test both in Phase 1).
+- Voice Access control (§12.5): there is no public API, so it depends on an opt-in AccessibilityService and Voice Access's UI staying the same.
 - Background launch policy keeps tightening. Watch each new Android release.
 - Google Play policy for always-on mic apps: needs a prominent disclosure and a justification
   for the foreground service type.
@@ -297,6 +298,9 @@ as an ordinary app × Android 12, 14, 15, 16) that records whether each side get
 - Never silence Voice Access. If our app is silenced, show "Paused while Voice Access is listening".
   Resume automatically when `AudioRecordingCallback` reports that capture is no longer silenced.
 - Voice Access can already open apps by itself ("Open Spotify"), so a pause while it is listening is acceptable.
+- **While Voice Access is active, its overlay is on top**, so under the rules above both apps should get audio.
+  That means our wake words and "Stop" stay usable while Voice Access listens. The test matrix still has to confirm this on Android 12+,
+  because the documentation only covers 10 and 11.
 
 ### 12.4 Feedback and UI
 - Feedback channels are configurable on their own: a sound, vibration, a spoken confirmation
@@ -307,6 +311,27 @@ as an ordinary app × Android 12, 14, 15, 16) that records whether each side get
 - Sensitivity uses Low / Medium / High presets, with the raw slider under "Advanced".
 - **Practice mode:** "say your wake word 10 times" shows the detection rate and suggests a preset. This helps
   users with atypical speech.
+
+### 12.5 Voice Access control (optional, opt-in)
+Two hands-free actions:
+- **Start Voice Access by wake word:** this is an ordinary binding (wake word → Voice Access app) in direct
+  mode. To verify: does opening the app start listening, or only open its settings? If only settings, look for a
+  start action/shortcut.
+- **Stop Voice Access with "Stop":** keep the `stop` model (§7.1) running **for as long as Voice Access is
+  listening**, and not only after our own launches.
+  - Detect "Voice Access is listening" by checking that its accessibility overlay window is present (via our accessibility service, below), with
+    `AudioManager.getActiveRecordingConfigurations()` showing another active recorder as a cross-check.
+  - Act: Android has no public API to pause another app's listening. Options, best first:
+    1. **Our own AccessibilityService** finds the Voice Access overlay or notification action in
+       `getWindows()` and performs a click on its pause/stop control. This is feasible, but it breaks when Voice Access changes its UI.
+       It needs a dedicated, opt-in service declared with `android:isAccessibilityTool="true"`, plus a Play
+       accessibility declaration. The same service also gives a reliable background launch path.
+    2. An undocumented Voice Access intent: only if one is found and is stable across versions.
+    3. Turning Voice Access off in secure settings (`WRITE_SECURE_SETTINGS` via adb): **rejected**. It disables the
+       service completely, which is dangerous for users who depend on it.
+  - Watch for collisions: Voice Access also hears "Stop". Check that it doesn't run its own command first
+    (for example, stop scrolling) before ours.
+  - Feedback: "Voice Access paused" through the enabled channels (§12.4).
 
 ## 13. Custom wake words
 
