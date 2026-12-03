@@ -198,8 +198,13 @@ announcement plays. It is disabled the rest of the time. There is no "nevermind"
 
 The same pattern applies here:
 - Bundle `stop` as an internal model. It is hidden from the wake word list and can't be bound to an app.
-- After a launch, enable it for about 8 s (configurable). Outside that window it doesn't run, so its low
-  cutoff causes no false triggers and costs no CPU.
+- "Stop" stays a permanent feature with two jobs, chosen by context:
+  1. **Within about 8 s (configurable) of one of our launches** → undo the launch (below).
+  2. **While Voice Access is listening** → pause Voice Access (§12.5).
+  If both apply, undo the launch first.
+- By default the model runs only in those two windows, so its low cutoff causes no false triggers the rest of the time.
+  Setting **"Always listen for Stop"** keeps it running continuously. A detection outside both windows then does nothing
+  except log it, so the user can see how often it would have fired falsely and raise its cutoff if needed.
 - When "Stop" is heard within the window:
   1. Go to the home screen (`ACTION_MAIN` + `CATEGORY_HOME`). We can't close another app or press Back in it
      without an AccessibilityService, so returning home is the realistic "undo".
