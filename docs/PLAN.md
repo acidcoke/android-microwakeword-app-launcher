@@ -319,6 +319,9 @@ Two hands-free actions:
   start action/shortcut.
 - **Stop Voice Access with "Stop":** keep the `stop` model (§7.1) running **for as long as Voice Access is
   listening**, and not only after our own launches.
+  - The timing lines up: "Stop" is only needed while Voice Access is active, which is exactly when its overlay
+    is on top and the microphone is shared. So "Stop" is heard when it matters, and it is switched off (no false triggers,
+    no CPU) the rest of the time.
   - Detect "Voice Access is listening" by checking that its accessibility overlay window is present (via our accessibility service, below), with
     `AudioManager.getActiveRecordingConfigurations()` showing another active recorder as a cross-check.
   - Act: Android has no public API to pause another app's listening. Options, best first:
