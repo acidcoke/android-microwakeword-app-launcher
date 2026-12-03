@@ -1,0 +1,3 @@
+https://github.com/tensorflow/tflite-micro
+commit c30ea54c20a5ca2c0ac5d43280c61ceef78e7fb0
+Trimmed by scripts/vendor_third_party.sh: interpreter core + reference kernels only.

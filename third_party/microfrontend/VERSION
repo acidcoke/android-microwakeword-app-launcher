@@ -1,0 +1,3 @@
+pymicro-features 2.0.2 (PyPI sdist), Apache-2.0:
+  tensorflow/lite/experimental/microfrontend/lib (TensorFlow Authors)
+  kissfft/ (Mark Borgerding, BSD-3-Clause, see the header of kissfft/kiss_fft.cc)
