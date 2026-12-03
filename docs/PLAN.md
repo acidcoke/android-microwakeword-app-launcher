@@ -173,8 +173,8 @@ microWakeWord models can't realistically be retrained on the phone, so suppressi
 
 1. **Capture:** every detection saves the ring buffer (about 2 s before and 1 s after) plus the
    per-frame score trace.
-2. **Flag:** "Not me" (notification action, history entry, or "undo" within N seconds
-   of a launch) marks the clip as a false positive for that wake word.
+2. **Flag:** "Not me" (notification action, history entry, "undo" within N seconds
+   of a launch, or the spoken **"Stop"** word, see §7.1) marks the clip as a false positive for that wake word.
 3. **Reject set:** for each flagged clip, store the feature matrix around the peak.
    On a new detection, compare its features against the reject set (DTW distance on the
    40-dim feature sequence, which is cheap at about 100 frames). If it is within the distance threshold,
@@ -189,6 +189,25 @@ microWakeWord models can't realistically be retrained on the phone, so suppressi
 Also store **true positives** (detections that were not undone). They keep the DTW
 threshold from suppressing the user's own voice. Calibrate it so that no stored true positive
 would have been rejected.
+
+### 7.1 Spoken "Stop" (hands-free undo)
+A microWakeWord **"Stop"** model exists: `kahrendt/microWakeWord` release `stop`
+(`stop.json` / `stop.tflite`, English, cutoff 0.5, window 5, step 10 ms). Home Assistant Voice PE
+loads it as an `internal` model and enables it **only for a short time**: while a timer rings or an
+announcement plays. It is disabled the rest of the time. There is no "nevermind" model; one could be trained as a custom wake word (§13).
+
+The same pattern applies here:
+- Bundle `stop` as an internal model. It is hidden from the wake word list and can't be bound to an app.
+- After a launch, enable it for about 8 s (configurable). Outside that window it doesn't run, so its low
+  cutoff causes no false triggers and costs no CPU.
+- When "Stop" is heard within the window:
+  1. Go to the home screen (`ACTION_MAIN` + `CATEGORY_HOME`). We can't close another app or press Back in it
+     without an AccessibilityService, so returning home is the realistic "undo".
+  2. Mark the triggering detection as a **false positive** (§7, step 2) using the clip already captured.
+  3. Give feedback ("Cancelled") through the enabled channels (§12.4).
+- Setting: "Say *Stop* to cancel a launch" (on by default; it's English-only, so the setting shows that).
+- Before bundling `stop.tflite`, check its licence. The ESPHome model repository is Apache-2.0, but this
+  file is hosted in a release of `kahrendt/microWakeWord`.
 
 ## 8. Data model (Room)
 
@@ -246,6 +265,7 @@ Hands-free use, **including from the lock screen**, is a hard requirement and no
   first unlock after a reboot can't be avoided.
 - If listening stops for any reason (mic taken, service killed, permission revoked), say so through
   every enabled feedback channel, not only through a silent notification.
+- Hands-free undo: the spoken "Stop" word cancels a launch (§7.1).
 - Alternative triggers that need no speech: a Quick Settings tile, the accessibility shortcut, and a
   home-screen shortcut for each binding (for switch and eye-tracking users).
 
