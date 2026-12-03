@@ -1,0 +1,103 @@
+package io.github.acidcoke.wwlauncher.data
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+
+/** Global settings (DataStore). Per-wake-word settings live in Room. */
+@Serializable
+data class AppSettings(
+    /** The user wants listening on (restored after reboot / service restarts). */
+    val listeningEnabled: Boolean = false,
+    val onboardingDone: Boolean = false,
+    /** First-run consent to keep recordings of detections on the device (plan §7.3). */
+    val recordingConsent: Boolean = false,
+
+    // Microphone (plan §14)
+    val microphoneKey: String? = null,
+    val audioSource: String = "VOICE_RECOGNITION",
+    val echoCancellation: String = "AUTO",
+    val noiseSuppression: Boolean = false,
+
+    // Launching (plan §5, §12.2)
+    val launchMethod: LaunchMethod = LaunchMethod.AUTO,
+    val wakeScreen: Boolean = true,
+
+    // Spoken "Stop" (plan §7.1)
+    val stopEnabled: Boolean = true,
+    val stopWindowSeconds: Int = 8,
+    val duckDuringStopWindow: Boolean = true,
+
+    // Feedback (plan §12.4)
+    val feedbackSound: Boolean = true,
+    val feedbackVibration: Boolean = true,
+    val feedbackSpeech: Boolean = false,
+    val feedbackFlash: Boolean = false,
+    val ignoreDuringAccessibilitySpeech: Boolean = true,
+
+    // Conditions (plan §2)
+    val onlyWhileCharging: Boolean = false,
+    val onlyWhileScreenOn: Boolean = false,
+    val pauseDuringCalls: Boolean = true,
+    val quietHoursEnabled: Boolean = false,
+    val quietHoursStartMinute: Int = 22 * 60,
+    val quietHoursEndMinute: Int = 7 * 60,
+    val mediaSensitivityEnabled: Boolean = false,
+
+    // Recordings (plan §7.3)
+    val saveClips: Boolean = true,
+    val detectionRetentionDays: Int = 7,
+    val storageCapMb: Int = 200,
+
+    // Speech-recognition verification (plan §7.4), off by default
+    val verificationEnabled: Boolean = false,
+    val verificationLanguage: String = "",
+    val strictVerification: Boolean = false,
+    val verificationConfidence: Float = 0.6f,
+    val unloadVerifierWhenIdle: Boolean = false,
+
+    // Voice Access control (plan §12.5), opt-in
+    val voiceAccessStop: Boolean = false,
+
+    // Debug
+    val showScoreMeter: Boolean = false,
+)
+
+enum class LaunchMethod {
+    /** Default assistant session if we hold the role, else overlay, else notification. */
+    AUTO,
+    ASSISTANT,
+    OVERLAY,
+    NOTIFICATION,
+}
+
+private val Context.settingsStore: DataStore<Preferences> by preferencesDataStore(name = "settings")
+
+/**
+ * Settings stored as one JSON document: new fields get their defaults, unknown ones are
+ * ignored, so updates never need a migration.
+ */
+class SettingsRepository(context: Context) {
+    private val store = context.applicationContext.settingsStore
+    private val key = stringPreferencesKey("settings_json")
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+
+    val settings: Flow<AppSettings> = store.data.map { prefs -> decode(prefs[key]) }
+
+    suspend fun current(): AppSettings = settings.first()
+
+    suspend fun update(transform: (AppSettings) -> AppSettings) {
+        store.edit { prefs -> prefs[key] = json.encodeToString(AppSettings.serializer(), transform(decode(prefs[key]))) }
+    }
+
+    private fun decode(text: String?): AppSettings =
+        text?.let { runCatching { json.decodeFromString(AppSettings.serializer(), it) }.getOrNull() } ?: AppSettings()
+}
