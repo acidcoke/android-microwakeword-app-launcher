@@ -119,6 +119,7 @@ with other wake words.
 | One word, one app | `okay_nabu` → Spotify |
 | Several words, different apps | `okay_nabu` → Spotify, `hey_jarvis` → Maps |
 | Several words, same app | `okay_nabu` → Spotify, `hey_mycroft` → Spotify |
+| Mixed groups | `okay_nabu` + `hey_mycroft` → Spotify, `hey_jarvis` + `alexa` → Maps |
 
 - Exactly **one app per wake word** (unique index on `Binding.wakeWordId`). The same
   `packageName` can appear in any number of bindings.
