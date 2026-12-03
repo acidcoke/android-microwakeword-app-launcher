@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Wake Word Launcher</string>
+    <string name="install_wake_word">Install wake word</string>
+    <string name="tile_label">Wake words</string>
+    <string name="accessibility_service_label">Wake Word Launcher: Voice Access control</string>
+    <string name="accessibility_service_description">Optional. Lets you pause Voice Access by saying \"Stop\", gives the accessibility button a listening on/off switch, and lets the app open apps reliably from the background. It reads only Voice Access\'s own window to find its pause button. Nothing is recorded or sent anywhere.</string>
+</resources>

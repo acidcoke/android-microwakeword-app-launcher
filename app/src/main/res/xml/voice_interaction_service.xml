@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Default-assistant role (plan §5): the system keeps the service bound, also after reboot. -->
+<voice-interaction-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:recognitionService="io.github.acidcoke.wwlauncher.assistant.AssistantRecognitionService"
+    android:sessionService="io.github.acidcoke.wwlauncher.assistant.AssistantSessionService"
+    android:settingsActivity="io.github.acidcoke.wwlauncher.ui.MainActivity"
+    android:supportsAssist="true"
+    android:supportsLaunchVoiceAssistFromKeyguard="true"
+    android:supportsLocalInteraction="true" />

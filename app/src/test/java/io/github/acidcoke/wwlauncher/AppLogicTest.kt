@@ -1,0 +1,98 @@
+package io.github.acidcoke.wwlauncher
+
+import io.github.acidcoke.wwlauncher.data.BindingEntity
+import io.github.acidcoke.wwlauncher.listening.ConditionMonitor
+import io.github.acidcoke.wwlauncher.listening.LaunchDecider
+import io.github.acidcoke.wwlauncher.listening.LaunchDecision
+import io.github.acidcoke.wwlauncher.models.ModelImporter
+import io.github.acidcoke.wwlauncher.models.Sensitivity
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+
+/** Binding tests of plan §10 plus other pure app logic. */
+class AppLogicTest {
+    private val spotify = BindingEntity(id = 1, wakeWordId = "okay_nabu", packageName = "com.spotify.music", label = "Spotify")
+    private val spotify2 = spotify.copy(id = 2, wakeWordId = "hey_mycroft")
+    private val maps = BindingEntity(id = 3, wakeWordId = "hey_jarvis", packageName = "com.google.android.apps.maps", label = "Maps")
+    private val installed = setOf("com.spotify.music", "com.google.android.apps.maps")
+    private val launchable: (String, String?) -> Boolean = { pkg, _ -> pkg in installed }
+
+    @Test
+    fun wakeWordResolvesToItsApp() {
+        val d = LaunchDecider().decide(maps, launchable, 0)
+        assertTrue(d is LaunchDecision.Launch)
+        assertEquals("com.google.android.apps.maps", (d as LaunchDecision.Launch).target.packageName)
+    }
+
+    @Test
+    fun missingBindingIsReported() {
+        assertEquals(LaunchDecision.NoBinding, LaunchDecider().decide(null, launchable, 0))
+    }
+
+    @Test
+    fun uninstalledAppIsReported() {
+        val gone = maps.copy(packageName = "com.removed.app")
+        assertTrue(LaunchDecider().decide(gone, launchable, 0) is LaunchDecision.AppMissing)
+    }
+
+    @Test
+    fun twoWakeWordsForTheSameAppLaunchOnce() {
+        val decider = LaunchDecider(sameAppWindowMs = 2000)
+        val first = decider.decide(spotify, launchable, 1_000)
+        assertTrue(first is LaunchDecision.Launch)
+        decider.launched("com.spotify.music", 1_000)
+        assertTrue(decider.decide(spotify2, launchable, 1_300) is LaunchDecision.Duplicate)
+        // A different app in the same moment still opens.
+        assertTrue(decider.decide(maps, launchable, 1_300) is LaunchDecision.Launch)
+        // Later, the same app opens again.
+        assertTrue(decider.decide(spotify2, launchable, 3_500) is LaunchDecision.Launch)
+    }
+
+    @Test
+    fun quietHoursWrapPastMidnight() {
+        assertTrue(ConditionMonitor.inQuietHours(22 * 60, 7 * 60, 23 * 60))
+        assertTrue(ConditionMonitor.inQuietHours(22 * 60, 7 * 60, 6 * 60 + 59))
+        assertFalse(ConditionMonitor.inQuietHours(22 * 60, 7 * 60, 12 * 60))
+        assertTrue(ConditionMonitor.inQuietHours(13 * 60, 14 * 60, 13 * 60 + 30))
+        assertFalse(ConditionMonitor.inQuietHours(8 * 60, 8 * 60, 8 * 60))
+    }
+
+    @Test
+    fun sensitivityPresetsAreOrderedAndRoundTrip() {
+        val c = 0.85f
+        assertTrue(Sensitivity.LOW.cutoff(c) > Sensitivity.MEDIUM.cutoff(c))
+        assertTrue(Sensitivity.HIGH.cutoff(c) < Sensitivity.MEDIUM.cutoff(c))
+        Sensitivity.entries.forEach { assertEquals(it, Sensitivity.of(it.cutoff(c), c)) }
+        assertTrue(Sensitivity.HIGH.cutoff(0.35f) >= 0.3f)
+    }
+
+    @Test
+    fun githubBlobLinksBecomeRawLinks() {
+        assertEquals(
+            "https://raw.githubusercontent.com/esphome/micro-wake-word-models/main/models/v2/hey_jarvis.json",
+            ModelImporter.normalizeUrl("https://github.com/esphome/micro-wake-word-models/blob/main/models/v2/hey_jarvis.json"),
+        )
+        assertEquals("https://example.org/a.json", ModelImporter.normalizeUrl("https://example.org/a.json"))
+    }
+
+    @Test
+    fun zipWithManifestAndModelIsRead() {
+        val dir = File("src/main/assets/wakeword")
+        val zip = ByteArrayOutputStream().also { out ->
+            ZipOutputStream(out).use { z ->
+                z.putNextEntry(ZipEntry("hey_jarvis/hey_jarvis.json")); z.write(File(dir, "hey_jarvis.json").readBytes()); z.closeEntry()
+                z.putNextEntry(ZipEntry("hey_jarvis/hey_jarvis.tflite")); z.write(File(dir, "hey_jarvis.tflite").readBytes()); z.closeEntry()
+                z.putNextEntry(ZipEntry("README.md")); z.write("hi".toByteArray()); z.closeEntry()
+            }
+        }.toByteArray()
+        val p = ModelImporter.parseZip(zip)
+        assertTrue(p.manifestJson.contains("Hey Jarvis"))
+        assertEquals(File(dir, "hey_jarvis.tflite").length().toInt(), p.modelBytes.size)
+    }
+}
