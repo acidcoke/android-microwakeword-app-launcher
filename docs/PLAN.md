@@ -110,8 +110,22 @@ Suggested minimum SDK: 26. Target SDK: latest.
 ## 6. Wake word → app mapping
 
 ### 6.1 v1: direct mode (in scope)
-Each wake word is bound straight to one app ("hey_jarvis" → Spotify). Several wake
-words can point to different apps, or to the same app.
+Each wake word is bound straight to one app ("hey_jarvis" → Spotify). The mapping is
+**many-to-one**: one or several wake words can be enabled at once, and each can open its own app or share an app
+with other wake words.
+
+| Example | Wake words → app |
+|---|---|
+| One word, one app | `okay_nabu` → Spotify |
+| Several words, different apps | `okay_nabu` → Spotify, `hey_jarvis` → Maps |
+| Several words, same app | `okay_nabu` → Spotify, `hey_mycroft` → Spotify |
+
+- Exactly **one app per wake word** (unique index on `Binding.wakeWordId`). The same
+  `packageName` can appear in any number of bindings.
+- If two wake words that open the **same app** fire within the arbiter window (§4.3),
+  launch the app only once.
+- Settings UI: a wake word list, where each row has an on/off switch, the bound app, and a sensitivity
+  setting. Below it is an optional "by app" view that groups wake words under each app.
 
 - `BindingResolver` looks up the `Binding` for the detected wake word id. If the binding
   is missing or the app was uninstalled, show a notification instead of failing silently.
@@ -180,7 +194,7 @@ would have been rejected.
 ```
 // v1
 WakeWord(id, name, modelPath, manifestJson, cutoff, windowSize, cooldownMs, enabled, mode = DIRECT)
-Binding(id, wakeWordId, packageName, activityName?)
+Binding(id, wakeWordId UNIQUE, packageName, activityName?)   // N wake words → 1 app allowed
 Detection(id, wakeWordId, ts, peakScore, clipPath, outcome)
 FalsePositive(id, detectionId, wakeWordId, featurePath, ts)
 
@@ -206,7 +220,8 @@ Settings such as global conditions and onboarding state go in DataStore.
 
 - **Golden-audio tests:** a WAV corpus (positive, negative, noisy) is replayed through the full
   pipeline on the JVM or an emulator, and detections are asserted with frame accuracy.
-- **Binding tests:** wake word id → launch intent, including an uninstalled app and a missing binding.
+- **Binding tests:** wake word id → launch intent, including an uninstalled app, a missing binding,
+  two wake words bound to the same app, and the same-app double fire launching only once.
 - *(Later)* **Matcher unit tests:** a table of utterances mapped to the intent and slot each should produce.
 - **Performance:** CPU per inference and total power draw (Battery Historian) on a low-end device.
 
