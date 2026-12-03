@@ -19,7 +19,7 @@ Everything runs on the device. Nothing needs a network connection or a Home Assi
 
 | Feature | Description |
 |---|---|
-| Wake word library | Import microWakeWord models (`.tflite` + ESPHome-style `.json` manifest) from a file or URL; ship 1–2 bundled defaults. |
+| Wake word library | Bundled models (okay_nabu, hey_jarvis, hey_mycroft) **plus custom wake words** installed by the user (see §13). |
 | Per-wake-word settings | Enabled, probability cutoff, sliding window size, cooldown, and the action to run. |
 | Actions | v1: launch an app picked from the installed launcher apps (direct mode). Later: "listen for command" (§6). |
 | False-positive handling | "Not me" button on the detection notification and in the history; stores the clip, adds it to a reject set, and can tune the threshold (see §7). |
@@ -99,10 +99,10 @@ per-inference probabilities and recent feature frames. Each model's input is
 | Constraint | Mitigation |
 |---|---|
 | Background mic access needs a foreground service (Android 14+: `FOREGROUND_SERVICE_MICROPHONE`, and the service must start while the app is visible). | Start the service from the UI. Show a persistent notification with Pause and "Not me" actions. |
-| A microphone foreground service can't be started from `BOOT_COMPLETED` on Android 15+. | After a reboot, show a "tap to resume listening" notification. Document this limitation. |
-| **Background activity launch restrictions** (Android 10+) block `startActivity` from a service. | Option A: **"Display over other apps"** (`SYSTEM_ALERT_WINDOW`), which exempts the app. Option B: become the **default assistant** (`VoiceInteractionService`), as HA does; the system keeps the service alive and `showSession()` is always allowed, so a transparent session can launch the target app. Check that the launch from the session works in Phase 1. Fallback: a full-screen-intent notification. |
+| A microphone foreground service can't be started from `BOOT_COMPLETED` on Android 15+. | **Hands-free is a must**, so the primary path is the **default assistant** role: the system binds the `VoiceInteractionService` by itself after boot and user unlock, and starts listening from `onReady()` (HA does this). A "tap to resume" notification is only the fallback for users who don't grant the role. |
+| **Background activity launch restrictions** (Android 10+) block `startActivity` from a service. | **Primary: default assistant** (`VoiceInteractionService`, as HA does). On detection, `showSession()` opens an invisible session that launches the target app. Secondary: **"Display over other apps"** (`SYSTEM_ALERT_WINDOW`) for users who keep another assistant. Fallback: a full-screen-intent notification. Phase 1 must prove the launch from the session works. |
 | Package visibility (Android 11+). | `<queries>` for `ACTION_MAIN`/`CATEGORY_LAUNCHER`, then `getLaunchIntentForPackage()`. Avoid `QUERY_ALL_PACKAGES`. |
-| Concurrent capture: other apps (calls, the assistant, recorders) can silence the mic. | Detect silence or `AudioRecordingCallback` and show "paused: mic in use" in the notification. |
+| Concurrent capture: other apps (calls, Voice Access, recorders) can silence the mic. | See §12.3. Never use a privacy-sensitive source or `setPrivacySensitive(true)`. Register `AudioRecordingCallback`, check `isClientSilenced()`, and show the status. **Yield, never fight:** don't restart capture just to become the most recent recorder, because that could silence Voice Access. |
 | Battery: Doze and OEM app killers. | Foreground service, a battery-optimisation exemption prompt, and a dontkillmyapp.com link in onboarding. |
 
 Suggested minimum SDK: 26. Target SDK: latest.
@@ -211,8 +211,8 @@ Settings such as global conditions and onboarding state go in DataStore.
 | Phase | Scope | Done when |
 |---|---|---|
 | **0 – Spike** | Vendor HA's `microwakeword` module + one bundled model; add a probability callback; replay a WAV in an instrumented test; compare scores against Python `micro-wake-word` | Android scores are within ±1 quantisation step of the Python reference for the same audio |
-| **1 – MVP** | Foreground service, one wake word, app picker, launch through `SYSTEM_ALERT_WINDOW`, notification | The phone launches the chosen app from the lock screen or background |
-| **2 – Multi wake word** | Shared frontend, N models, arbiter, model import, per-word settings, live score meter | 3 models run together with no extra CPU cost from features (measure it) |
+| **1 – MVP** | Default-assistant service, one wake word, app picker, launch from the session, lock-screen flow (§12.2), mic-sharing test matrix (§12.3) | Fully hands-free: the screen is off and locked (Smart Lock / face), the user says the wake word, and the app opens with no touch |
+| **2 – Multi + custom wake words** | N models, arbiter, custom wake word install and validation (§13), per-word settings, live score meter, practice mode | 3 models run together with no extra CPU cost from features (measure it) |
 | **3 – False positives** | Ring buffer clips, history, "Not me", DTW reject set, export | A flagged TV clip no longer triggers when replayed |
 | **4 – Polish** | Conditions, battery tuning (VAD gating), onboarding, OEM-killer guidance, Play policy text | Battery use over 24 h is measured and documented |
 | *Later – Command mode* | STT adapter, template engine, aliases UI (§6.2) | "hey jarvis … open maps" launches Maps; matcher unit tests pass |
@@ -234,3 +234,89 @@ Settings such as global conditions and onboarding state go in DataStore.
 - Google Play policy for always-on mic apps: needs a prominent disclosure and a justification
   for the foreground service type.
 - Command mode risks (STT choice, mic handoff) are deferred with the feature (§6.2).
+
+## 12. Accessibility and hands-free (must have)
+
+Hands-free use, **including from the lock screen**, is a hard requirement and not a polish item.
+
+### 12.1 Fully hands-free
+- No tap anywhere between the wake word and the open app. Any confirmation is optional and off by default.
+- Listening comes back by itself after a reboot (default-assistant role, §5). Exception: Android
+  requires one unlock after every reboot before any app data is available (Direct Boot), so the
+  first unlock after a reboot can't be avoided.
+- If listening stops for any reason (mic taken, service killed, permission revoked), say so through
+  every enabled feedback channel, not only through a silent notification.
+- Alternative triggers that need no speech: a Quick Settings tile, the accessibility shortcut, and a
+  home-screen shortcut for each binding (for switch and eye-tracking users).
+
+### 12.2 Lock screen
+1. Detection keeps running while the screen is off or locked. The service doesn't depend on the UI being visible.
+2. On detection, open a small trampoline activity with `setShowWhenLocked(true)` +
+   `setTurnScreenOn(true)` (or the assistant session, which already shows over the keyguard).
+3. Call `KeyguardManager.requestDismissKeyguard()` and launch the target app when the callback reports success.
+   - No secure lock, or **Smart Lock / Extend Unlock** active: no extra step, fully hands-free.
+   - **Face unlock:** the unlock prompt appears, and the face unlocks the phone without a touch.
+   - PIN, pattern or fingerprint only: the unlock prompt appears and the user must unlock. Onboarding
+     must explain this and suggest Smart Lock or face unlock to users who need hands-free use.
+4. Setting: "Wake the screen on detection" (on by default).
+5. Must be tested on Pixel, Samsung and one more OEM, with each lock type.
+
+### 12.3 Microphone sharing with Voice Access and other assistants
+According to the Android audio-sharing documentation (Android 10/11 rules):
+- Accessibility services (Voice Access) and the pre-installed Assistant are *privileged* for capture.
+- **While Voice Access's UI is on top, both it and our app receive audio.**
+- When Voice Access is not on top, it is treated like an ordinary app. Then the app with the UI on top
+  wins, or if neither has one, the one that started recording most recently. The loser gets
+  **silence**, not an error.
+- A source marked privacy-sensitive (`VOICE_COMMUNICATION`, `CAMCORDER`, `setPrivacySensitive`) silences everyone else.
+- The documentation describes the Assistant privilege only for *pre-installed* role holders, and it doesn't
+  cover Android 12+. Whether a user-installed default assistant gets the same privilege has to be **measured**.
+
+Plan: a Phase 1 test matrix (Voice Access listening / idle / bar shown × our app as default assistant /
+as an ordinary app × Android 12, 14, 15, 16) that records whether each side gets audio. Product rules:
+- Never silence Voice Access. If our app is silenced, show "Paused while Voice Access is listening".
+  Resume automatically when `AudioRecordingCallback` reports that capture is no longer silenced.
+- Voice Access can already open apps by itself ("Open Spotify"), so a pause while it is listening is acceptable.
+
+### 12.4 Feedback and UI
+- Feedback channels are configurable on their own: a sound, vibration, a spoken confirmation
+  ("Opening Spotify") via TextToSpeech, and a visual flash.
+- Ignore detections while accessibility speech is playing (`USAGE_ASSISTANCE_ACCESSIBILITY` in
+  `AudioManager.getActivePlaybackConfigurations()`), so TalkBack reading "okay nabu" aloud doesn't open an app.
+- TalkBack labels on every control, touch targets of at least 48 dp, font scaling, and the score meter shown as text, not only colour.
+- Sensitivity uses Low / Medium / High presets, with the raw slider under "Advanced".
+- **Practice mode:** "say your wake word 10 times" shows the detection rate and suggests a preset. This helps
+  users with atypical speech.
+
+## 13. Custom wake words
+
+Users can install their own microWakeWord models next to the bundled ones.
+
+### 13.1 Sources
+- **File import** through the Storage Access Framework (`ACTION_OPEN_DOCUMENT`, no storage permission):
+  pick a `.json` manifest + `.tflite` model, or a single `.zip` that contains both.
+- **URL import:** paste a link to a manifest JSON. Its `model` field is resolved against the URL's
+  directory, as ESPHome does (e.g. `esphome/micro-wake-word-models` or a GitHub raw URL). Needs the
+  `INTERNET` permission, used for this only.
+- **"Open with" / share:** an intent filter for `.zip` / `application/json`, so a model can be installed
+  from a file manager or a browser download.
+- In-app links to the microWakeWord training notebook, plus export of the user's recorded clips (§7) as training data.
+
+### 13.2 Validation before installing
+1. Parse the manifest: `type == "micro"`, plus `wake_word`, `model`, `micro.probability_cutoff`,
+   `micro.sliding_window_size`, and `micro.feature_step_size` (default 10 ms if absent, for v1 manifests).
+2. Check the size limit (for example 1 MB) and that the file is a valid flatbuffer (the engine already verifies it).
+3. **Trial load in the native engine:** input `[1, stride, 40]` int8, output `[1,1]` uint8, every op present in
+   the resolver, and the model fits the tensor arena. `nativeCreate` returning 0 means rejected, with a readable reason.
+   For that, extend the JNI to return an error code instead of only 0.
+4. Run the model on 2 s of noise: it must not detect anything (sanity check).
+5. Only then copy it into `filesDir/wakewords/<uuid>/` and add a `WakeWord` row.
+
+### 13.3 Management
+- Rename the display name, delete (this also deletes its bindings, after a confirmation), and replace it with a newer version
+  (same `wake_word` → offer to update and keep its bindings and sensitivity).
+- Bundled and custom models appear in one list. Custom ones get a "custom" badge, plus the author and languages from the manifest.
+- After installing, go straight to the practice mode (§12.4) to tune sensitivity.
+- Security: models run inside TFLM in our own process. Validation and the size limit are the only safeguards, so
+  treat imported files as untrusted input, and keep HWASan and fuzzing of the loader in debug/CI.
+
