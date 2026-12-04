@@ -67,4 +67,34 @@ class AudioUtilTest {
     fun downmixAverages() {
         assertArrayEquals(shortArrayOf(15, -5), Resampler.downmix(shortArrayOf(10, 20, -10, 0), 2))
     }
+
+    @Test
+    fun inputGainClipsAtFullScale() {
+        val pcm = shortArrayOf(1000, -1000, 20000, -20000, 0)
+        InputGain.apply(pcm, 4, 2f)
+        assertArrayEquals(shortArrayOf(2000, -2000, Short.MAX_VALUE, Short.MIN_VALUE, 0), pcm) // the 5th is past length
+    }
+
+    @Test
+    fun speechLevelIgnoresThePausesAroundIt() {
+        // 0.25 s of silence, 0.5 s of a tone at -20 dBFS RMS, 0.25 s of silence.
+        val amp = 32768.0 * 0.1 * kotlin.math.sqrt(2.0)
+        val pcm = ShortArray(16000) { i -> if (i in 4000 until 12000) (amp * kotlin.math.sin(i * 0.3)).toInt().toShort() else 0 }
+        assertEquals(-20f, InputGain.speechLevelDb(pcm)!!, 0.5f)
+        assertEquals(null, InputGain.speechLevelDb(ShortArray(1000)))
+    }
+
+    @Test
+    fun gainIsSuggestedOnlyWhenItMatters() {
+        // Takes 12 dB below the target want about x4.
+        assertEquals(4.0f, InputGain.suggest(List(5) { -32f }, currentGain = 1f)!!, 0.05f)
+        // Already set: nothing new to suggest.
+        assertEquals(null, InputGain.suggest(List(5) { -32f }, currentGain = 4f))
+        // Loud enough: no gain, and a gain set before is suggested away.
+        assertEquals(null, InputGain.suggest(List(5) { -19f }, currentGain = 1f))
+        assertEquals(1f, InputGain.suggest(List(5) { -19f }, currentGain = 3f))
+        // Never more than x8, and not from fewer than five takes.
+        assertEquals(InputGain.MAX, InputGain.suggest(List(5) { -60f }, currentGain = 1f))
+        assertEquals(null, InputGain.suggest(List(4) { -32f }, currentGain = 1f))
+    }
 }

@@ -274,6 +274,26 @@ class PracticeViewModel(app: Application, val id: String) : AndroidViewModel(app
         session = s
     }
 
+    /** Gain suggested for [micKey] from its takes (plan §14.1); null if none. */
+    var suggestedGain by mutableStateOf<Float?>(null)
+        private set
+
+    private var gainJob: kotlinx.coroutines.Job? = null
+
+    /** Only the newest request may set the suggestion: an older one would know an older gain. */
+    fun refreshGain(micKey: String?, current: Float) {
+        gainJob?.cancel()
+        gainJob = viewModelScope.launch {
+            suggestedGain = micKey?.let { withContext(Dispatchers.IO) { graph.clips.takes.suggestedGain(it, current) } }
+        }
+    }
+
+    fun setGain(micKey: String, gain: Float) = viewModelScope.launch {
+        gainJob?.cancel()
+        suggestedGain = null
+        graph.settings.update { s -> s.copy(micGains = if (gain == 1f) s.micGains - micKey else s.micGains + (micKey to gain)) }
+    }
+
     /** Takes from now on are kept under [person]. */
     fun setPerson(person: String, cutoff: Float) = viewModelScope.launch {
         graph.settings.update { it.copy(practicePerson = person.trim()) }
@@ -380,6 +400,30 @@ fun PracticeScreen(id: String, back: () -> Unit) {
                 if (vm.takes.isEmpty()) Text("No takes kept yet.")
                 vm.takes.forEach { (name, n) -> Text("$name: $n take${if (n == 1) "" else "s"}" + if (n < target) " (about $target is a good number)" else " ✓") }
                 Text("Takes are included in the training export (Settings → Recordings), under positives/.", style = MaterialTheme.typography.bodySmall)
+
+                val micKey = (status as? io.github.acidcoke.wwlauncher.listening.ListeningStatus.Listening)?.microphoneKey
+                val micName = (status as? io.github.acidcoke.wwlauncher.listening.ListeningStatus.Listening)?.microphone ?: "this microphone"
+                if (micKey != null) {
+                    val current = settings.micGains[micKey] ?: 1f
+                    val takeCount = vm.takes.values.sum()
+                    LaunchedEffect(micKey, current, takeCount) { vm.refreshGain(micKey, current) }
+                    Text("Microphone level", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        if (current == 1f) "No extra gain on $micName."
+                        else "$micName is boosted ×${"%.1f".format(current)} (+${"%.0f".format(io.github.acidcoke.wwlauncher.audio.InputGain.toDb(current))} dB).",
+                    )
+                    vm.suggestedGain?.let { g ->
+                        Text(
+                            if (g > current) "Your takes reach this phone quietly. A fixed gain of ×${"%.1f".format(g)} would bring them to the level wake word models expect."
+                            else "Your takes are loud enough: ${if (g == 1f) "no gain is needed" else "×${"%.1f".format(g)} is enough"}.",
+                        )
+                        Button(onClick = { vm.setGain(micKey, g) }) { Text(if (g == 1f) "Remove the gain" else "Use ×${"%.1f".format(g)}") }
+                    }
+                    if (vm.suggestedGain == null && current != 1f) OutlinedButton(onClick = { vm.setGain(micKey, 1f) }) { Text("Reset") }
+                    if (vm.suggestedGain == null && current == 1f) {
+                        Text("After ${io.github.acidcoke.wwlauncher.audio.InputGain.MIN_TAKES} takes through this microphone, a fixed gain is suggested if your voice reaches it quietly.", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
             }
         }
     }

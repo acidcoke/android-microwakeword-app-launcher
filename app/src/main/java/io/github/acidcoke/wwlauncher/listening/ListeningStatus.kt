@@ -15,6 +15,8 @@ sealed interface ListeningStatus {
         /** The "Stop" model is running (a launch can be cancelled by voice right now). */
         val stopArmed: Boolean,
         val usingFallbackMicrophone: Boolean = false,
+        /** [io.github.acidcoke.wwlauncher.audio.MicrophoneInfo.key] of the mic in use, for its fixed gain (plan §14.1). */
+        val microphoneKey: String? = null,
         /** Problems that do not stop listening (a model failed to load, speech check unavailable). */
         val warnings: List<String> = emptyList(),
     ) : ListeningStatus

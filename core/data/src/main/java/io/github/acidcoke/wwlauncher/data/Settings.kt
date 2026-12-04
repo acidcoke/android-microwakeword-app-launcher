@@ -26,6 +26,8 @@ data class AppSettings(
     val audioSource: String = "VOICE_RECOGNITION",
     val echoCancellation: String = "AUTO",
     val noiseSuppression: Boolean = false,
+    /** Fixed input gain per microphone key (plan §14.1), measured from practice takes; absent = 1. */
+    val micGains: Map<String, Float> = emptyMap(),
 
     // Launching (plan §5, §12.2)
     val launchMethod: LaunchMethod = LaunchMethod.AUTO,

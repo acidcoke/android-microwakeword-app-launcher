@@ -10,6 +10,7 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import io.github.acidcoke.wwlauncher.AppGraph
 import io.github.acidcoke.wwlauncher.access.WakeAccessibilityService
+import io.github.acidcoke.wwlauncher.audio.InputGain
 import io.github.acidcoke.wwlauncher.audio.AudioCapture
 import io.github.acidcoke.wwlauncher.audio.CaptureConfig
 import io.github.acidcoke.wwlauncher.audio.CaptureState
@@ -186,6 +187,7 @@ class WakeWordRuntime(
 
     private suspend fun applyConfig(s: AppSettings, all: List<WakeWordEntity>) {
         settings = s
+        updateInputGain()
         val wantStop = s.stopEnabled || s.voiceAccessStop
         val desired = all.filter { (it.enabled && it.source != ModelSource.INTERNAL) || (it.id == STOP_ID && wantStop) }
         words = desired.associateBy { it.id }
@@ -293,6 +295,7 @@ class WakeWordRuntime(
                     echoCancellation = c.echoCancellation,
                     stopArmed = engine.isActive(STOP_ID),
                     usingFallbackMicrophone = c.usingFallback,
+                    microphoneKey = c.device?.key,
                     warnings = warnings + listOfNotNull(if (c.usingFallback) "Preferred microphone not connected: using the built-in one" else null),
                 )
                 else -> ListeningStatus.Starting
@@ -311,6 +314,8 @@ class WakeWordRuntime(
 
     override fun onAudio(pcm: ShortArray, length: Int) {
         if (stopped) return
+        // Fixed per-mic gain (plan §14.1) before anything else, so clips and takes hold what the model heard.
+        InputGain.apply(pcm, length, inputGain)
         ring.append(pcm, 0, length)
         practice?.let { p -> p.onAudio(pcm, length, ring.totalSamples)?.let { keepTake(p, it) } }
         val released = engine.process(pcm, 0, length)
@@ -330,6 +335,7 @@ class WakeWordRuntime(
 
     override fun onStateChanged(state: CaptureState) {
         captureState = state
+        updateInputGain()
         publish()
     }
 
@@ -531,13 +537,26 @@ class WakeWordRuntime(
      * Keeps a practice try as a training take (plan §7.3), with a little audio around the speech
      * (0.25 s before, 0.15 s after, as the Voice Incubator does). Only with the recording consent.
      */
+    /** The fixed gain of the microphone in use (1 when none is set). */
+    @Volatile private var inputGain = 1f
+
+    private fun updateInputGain() {
+        val device = when (val st = captureState) {
+            is CaptureState.Running -> st.device
+            is CaptureState.Silenced -> st.running.device
+            else -> null
+        }
+        inputGain = device?.key?.let { settings.micGains[it] }?.coerceIn(InputGain.MIN, InputGain.MAX) ?: 1f
+    }
+
     private fun keepTake(p: PracticeSession, segment: PracticeSession.Segment) {
         if (!segment.isTake || !settings.recordingConsent || !settings.saveClips) return
         val pcm = ring.copyRange(segment.startSample - TAKE_BEFORE, segment.endSample + TAKE_AFTER)
         val running = captureState as? CaptureState.Running
+        val gain = inputGain
         scope.launch(Dispatchers.IO) {
             runCatching {
-                graph.clips.takes.save(p.wakeWordId, p.person, pcm, segment.peak, segment.detected, running?.device?.kind?.name)
+                graph.clips.takes.save(p.wakeWordId, p.person, pcm, segment.peak, segment.detected, running?.device?.kind?.name, running?.device?.key, gain)
             }.onFailure { Log.w(TAG, "Could not keep the practice take", it) }
         }
     }

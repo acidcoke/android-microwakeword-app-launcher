@@ -1,5 +1,6 @@
 package io.github.acidcoke.wwlauncher.clips
 
+import io.github.acidcoke.wwlauncher.audio.InputGain
 import io.github.acidcoke.wwlauncher.audio.Wav
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -26,14 +27,27 @@ class TakeStore(val dir: File) {
         /** Whether the model detected it at the cutoff of the time. */
         val heard: Boolean,
         val microphone: String? = null,
+        /** The microphone's key (plan §14.1) and the fixed gain that was applied to this take. */
+        val micKey: String? = null,
+        val gain: Float = 1f,
     )
 
     class Take(val wav: File, val meta: Meta)
 
-    fun save(wakeWordId: String, person: String, pcm: ShortArray, peak: Float, heard: Boolean, microphone: String?, now: Long = System.currentTimeMillis()): Take {
+    fun save(
+        wakeWordId: String,
+        person: String,
+        pcm: ShortArray,
+        peak: Float,
+        heard: Boolean,
+        microphone: String?,
+        micKey: String? = null,
+        gain: Float = 1f,
+        now: Long = System.currentTimeMillis(),
+    ): Take {
         val folder = File(File(dir, safe(wakeWordId)), slug(person)).apply { mkdirs() }
         val wav = File(folder, "$now.wav")
-        val meta = Meta(wakeWordId, displayName(person), now, peak, heard, microphone)
+        val meta = Meta(wakeWordId, displayName(person), now, peak, heard, microphone, micKey, gain)
         Wav.write(wav, pcm)
         File(folder, "$now.json").writeText(json.encodeToString(Meta.serializer(), meta))
         prune(folder)
@@ -49,6 +63,20 @@ class TakeStore(val dir: File) {
 
     /** Takes per person for one wake word, for the practice screen. */
     fun countByPerson(wakeWordId: String): Map<String, Int> = all(wakeWordId).groupingBy { it.meta.person }.eachCount()
+
+    /**
+     * A fixed gain for microphone [micKey] from its takes (plan §14.1), or null when there are
+     * too few or [currentGain] is fine. Reads the newest takes of every wake word, each brought back
+     * to its level before the gain it was recorded with.
+     */
+    fun suggestedGain(micKey: String, currentGain: Float): Float? {
+        val takes = all().filter { it.meta.micKey == micKey }.takeLast(GAIN_TAKES)
+        if (takes.isEmpty()) return null
+        val levels = takes.mapNotNull { t ->
+            runCatching { Wav.read(t.wav).toMono16k() }.getOrNull()?.let { InputGain.speechLevelDb(it) }?.let { it - InputGain.toDb(t.meta.gain) }
+        }
+        return InputGain.suggest(levels, currentGain)
+    }
 
     fun deleteAll() {
         dir.deleteRecursively()
@@ -69,6 +97,9 @@ class TakeStore(val dir: File) {
 
         /** Per person and wake word; the oldest go (as the Voice Incubator does). */
         const val MAX_TAKES = 160
+
+        /** Newest takes of one mic a gain suggestion is based on. */
+        private const val GAIN_TAKES = 20
 
         private val json = Json { ignoreUnknownKeys = true }
 
