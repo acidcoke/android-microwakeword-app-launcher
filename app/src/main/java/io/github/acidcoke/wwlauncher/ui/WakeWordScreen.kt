@@ -1,5 +1,8 @@
 package io.github.acidcoke.wwlauncher.ui
 
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
 import android.app.Application
 import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
@@ -248,13 +251,37 @@ class PracticeViewModel(app: Application, val id: String) : AndroidViewModel(app
     private val graph = app.graph
     val word = graph.wakeWords.observe(id).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
     val status = graph.listening.status
+    val settings = graph.settings.settings.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AppSettings())
     var session by mutableStateOf<PracticeSession?>(null)
         private set
 
-    fun begin(cutoff: Float) {
-        val s = PracticeSession(id, cutoff)
+    /** Practice takes kept for this wake word, by person (plan §7.3). */
+    var takes by mutableStateOf<Map<String, Int>>(emptyMap())
+        private set
+
+    init {
+        viewModelScope.launch {
+            while (true) {
+                takes = withContext(Dispatchers.IO) { graph.clips.takes.countByPerson(id) }
+                delay(2000)
+            }
+        }
+    }
+
+    fun begin(cutoff: Float, person: String) {
+        val s = PracticeSession(id, cutoff, person)
         graph.listening.practice = s
         session = s
+    }
+
+    /** Takes from now on are kept under [person]. */
+    fun setPerson(person: String, cutoff: Float) = viewModelScope.launch {
+        graph.settings.update { it.copy(practicePerson = person.trim()) }
+        val old = session
+        if (old != null && old.person != person.trim()) {
+            end()
+            begin(cutoff, person.trim())
+        }
     }
 
     fun end() {
@@ -285,9 +312,11 @@ fun PracticeScreen(id: String, back: () -> Unit) {
     val w = data?.wakeWord
     val listening = status is io.github.acidcoke.wwlauncher.listening.ListeningStatus.Listening
 
+    val settings by vm.settings.collectAsState()
+
     // The session lives in the ListeningController, so it carries over to a restarted runtime.
     LaunchedEffect(w?.id) {
-        if (w != null && vm.session == null) vm.begin(w.cutoff)
+        if (w != null && vm.session == null) vm.begin(w.cutoff, vm.settings.value.practicePerson)
     }
     DisposableEffect(Unit) { onDispose { vm.end() } }
 
@@ -329,7 +358,29 @@ fun PracticeScreen(id: String, back: () -> Unit) {
                     Text("The current sensitivity suits your voice.")
                 }
             }
-            OutlinedButton(onClick = { vm.end(); vm.begin(w.cutoff) }) { Text("Start over") }
+            OutlinedButton(onClick = { vm.end(); vm.begin(w.cutoff, settings.practicePerson) }) { Text("Start over") }
+
+            Text("Training takes", style = MaterialTheme.typography.titleMedium)
+            if (!settings.recordingConsent || !settings.saveClips) {
+                Text("Your tries are not kept: recordings are turned off in Settings.")
+            } else {
+                var person by remember(settings.practicePerson) { mutableStateOf(settings.practicePerson) }
+                OutlinedTextField(
+                    value = person,
+                    onValueChange = { person = it },
+                    label = { Text("Who is speaking") },
+                    supportingText = { Text("Each try is kept as a take for training a better model. Record a few from everyone in the household.") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (person.trim() != settings.practicePerson) {
+                    Button(onClick = { vm.setPerson(person, w.cutoff) }) { Text("Use this name") }
+                }
+                val target = io.github.acidcoke.wwlauncher.clips.TakeStore.TARGET_TAKES
+                if (vm.takes.isEmpty()) Text("No takes kept yet.")
+                vm.takes.forEach { (name, n) -> Text("$name: $n take${if (n == 1) "" else "s"}" + if (n < target) " (about $target is a good number)" else " ✓") }
+                Text("Takes are included in the training export (Settings → Recordings), under positives/.", style = MaterialTheme.typography.bodySmall)
+            }
         }
     }
 }

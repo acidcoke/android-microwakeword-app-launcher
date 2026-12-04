@@ -58,6 +58,8 @@ data class AppSettings(
     val saveClips: Boolean = true,
     val detectionRetentionDays: Int = 7,
     val storageCapMb: Int = 200,
+    /** Whose practice takes are being recorded (plan §7.3); empty = "Me". */
+    val practicePerson: String = "",
 
     // Speech-recognition verification (plan §7.4), off by default
     val verificationEnabled: Boolean = false,

@@ -26,6 +26,9 @@ import java.util.zip.ZipOutputStream
 class ClipStore(context: Context, private val db: AppDatabase) {
     val dir = File(context.filesDir, "clips").apply { mkdirs() }
 
+    /** Practice takes of the wake words, kept for training (plan §7.3). */
+    val takes = TakeStore(File(dir, "takes"))
+
     fun detectionClip(id: Long) = File(dir, "detection-$id.wav")
     fun detectionFeatures(id: Long) = File(dir, "detection-$id.feat")
     fun falsePositiveClip(id: Long) = File(dir, "fp-$id.wav")
@@ -52,7 +55,7 @@ class ClipStore(context: Context, private val db: AppDatabase) {
     fun readFeatures(path: String?): FeatureMatrix? =
         path?.let { File(it) }?.takeIf { it.isFile }?.let { f -> runCatching { f.inputStream().buffered().use { FeatureMatrix.readFrom(it) } }.getOrNull() }
 
-    fun usageBytes(): Long = dir.listFiles()?.sumOf { it.length() } ?: 0L
+    fun usageBytes(): Long = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
 
     data class CleanupResult(val deleted: Int, val usageBytes: Long, val overCap: Boolean)
 
@@ -94,7 +97,8 @@ class ClipStore(context: Context, private val db: AppDatabase) {
      * of false-positive entries stay (they are not audio and keep the reject set working).
      */
     suspend fun deleteAllRecordings() = withContext(Dispatchers.IO) {
-        dir.listFiles()?.filter { it.name.endsWith(".wav") || it.name.startsWith("detection-") }?.forEach { it.delete() }
+        dir.listFiles()?.filter { it.isFile && (it.name.endsWith(".wav") || it.name.startsWith("detection-")) }?.forEach { it.delete() }
+        takes.deleteAll()
         db.detections().deleteAll()
         db.falsePositives().clearAudioPaths()
     }
@@ -102,7 +106,8 @@ class ClipStore(context: Context, private val db: AppDatabase) {
     /**
      * Training export (plan §7.3): a zip with negatives/ (flagged detections and audio
      * false-positive entries) and positives/ (detections that were not undone, and pinned
-     * ones), plus metadata.csv. Returns the number of clips written.
+     * ones, and practice takes under positives/takes/<wake word>/<person>/), plus metadata.csv.
+     * Returns the number of clips written.
      */
     suspend fun export(out: OutputStream, wakeWordId: String?, wakeWordNames: Map<String, String>): Int = withContext(Dispatchers.IO) {
         val iso = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
@@ -132,6 +137,14 @@ class ClipStore(context: Context, private val db: AppDatabase) {
                 zip.putNextEntry(ZipEntry(name)); file.inputStream().use { it.copyTo(zip) }; zip.closeEntry()
                 csv.append(listOf(name, "negative", ids?.joinToString(";") ?: "*", fp.entry.label, iso.format(Date(fp.entry.ts)),
                     "", "", "", "", "", "", "", "false_positive:${fp.entry.source}").joinToString(",") { csvCell(it) }).append('\n')
+                count++
+            }
+            for (t in takes.all(wakeWordId)) {
+                val m = t.meta
+                val name = "positives/takes/${m.wakeWordId}/${TakeStore.slug(m.person)}/${t.wav.name}"
+                zip.putNextEntry(ZipEntry(name)); t.wav.inputStream().use { it.copyTo(zip) }; zip.closeEntry()
+                csv.append(listOf(name, "positive", m.wakeWordId, wakeWordNames[m.wakeWordId].orEmpty(), iso.format(Date(m.ts)),
+                    "", m.peak, "", "", m.microphone.orEmpty(), "", "", "practice:${m.person}:${if (m.heard) "heard" else "missed"}").joinToString(",") { csvCell(it) }).append('\n')
                 count++
             }
             zip.putNextEntry(ZipEntry("metadata.csv"))

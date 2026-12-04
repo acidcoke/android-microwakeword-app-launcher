@@ -310,7 +310,7 @@ class WakeWordRuntime(
     override fun onAudio(pcm: ShortArray, length: Int) {
         if (stopped) return
         ring.append(pcm, 0, length)
-        practice?.onAudio(pcm, length, ring.totalSamples)
+        practice?.let { p -> p.onAudio(pcm, length, ring.totalSamples)?.let { keepTake(p, it) } }
         val released = engine.process(pcm, 0, length)
         for (d in released) {
             val features = engine.history.copyEndingAt(d.frameIndex, RejectSet.WINDOW_FRAMES)
@@ -523,6 +523,21 @@ class WakeWordRuntime(
 
     // ---------------------------------------------------------------- recording for the false-positive list
 
+    /**
+     * Keeps a practice try as a training take (plan §7.3), with a little audio around the speech
+     * (0.25 s before, 0.15 s after, as the Voice Incubator does). Only with the recording consent.
+     */
+    private fun keepTake(p: PracticeSession, segment: PracticeSession.Segment) {
+        if (!segment.isTake || !settings.recordingConsent || !settings.saveClips) return
+        val pcm = ring.copyRange(segment.startSample - TAKE_BEFORE, segment.endSample + TAKE_AFTER)
+        val running = captureState as? CaptureState.Running
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                graph.clips.takes.save(p.wakeWordId, p.person, pcm, segment.peak, segment.detected, running?.device?.kind?.name)
+            }.onFailure { Log.w(TAG, "Could not keep the practice take", it) }
+        }
+    }
+
     /** Records [millis] of what the microphone hears right now (the "record false trigger" button). */
     suspend fun recordFromMicrophone(millis: Int): ShortArray {
         val start = ring.totalSamples
@@ -541,6 +556,8 @@ class WakeWordRuntime(
         private const val WINDOW_SAMPLES = 480L
         private const val CLIP_BEFORE = 3L * SAMPLE_RATE
         private const val CLIP_AFTER = 1L * SAMPLE_RATE
+        private const val TAKE_BEFORE = SAMPLE_RATE / 4L
+        private const val TAKE_AFTER = SAMPLE_RATE * 15L / 100
         private const val VERIFY_BEFORE = 5L * SAMPLE_RATE / 2
         private const val VERIFY_AFTER = 3L * SAMPLE_RATE / 10
         private const val SAME_APP_MS = 2000L
@@ -555,9 +572,18 @@ class WakeWordRuntime(
 /**
  * Practice mode (plan §12.4): "say your wake word 10 times". Speech segments are found with
  * a simple energy detector, and each one is scored by the highest window mean the model
- * reached, so near misses show how far the cutoff would have to move.
+ * reached, so near misses show how far the cutoff would have to move. Each try is also
+ * reported as a [Segment], so it can be kept as a training take (plan §7.3) by [person].
  */
-class PracticeSession(val wakeWordId: String, val cutoff: Float) {
+class PracticeSession(val wakeWordId: String, val cutoff: Float, val person: String = "") {
+    /** One try: samples of the ring buffer (speech only), its peak score and whether it was detected. */
+    data class Segment(val startSample: Long, val endSample: Long, val peak: Float, val detected: Boolean) {
+        val seconds: Float get() = (endSample - startSample) / 16000f
+
+        /** Long enough to be the phrase and not a cough, short enough not to be a sentence (Voice Incubator: 0.4–2.5 s). */
+        val isTake: Boolean get() = seconds in MIN_TAKE_SECONDS..MAX_TAKE_SECONDS
+    }
+
     data class State(val attempts: List<Float> = emptyList(), val detections: Int = 0, val speaking: Boolean = false) {
         val detectionRate: Float get() = if (attempts.isEmpty()) 0f else detections.toFloat() / attempts.size
     }
@@ -571,8 +597,11 @@ class PracticeSession(val wakeWordId: String, val cutoff: Float) {
     private var inSpeech = false
     private var segmentPeak = 0f
     private var segmentDetected = false
+    private var segmentStart = 0L
+    private var segmentEnd = 0L
 
-    fun onAudio(pcm: ShortArray, length: Int, @Suppress("UNUSED_PARAMETER") total: Long) {
+    /** Feeds a chunk that ends at sample [total]; returns the try that just ended, if one did. */
+    fun onAudio(pcm: ShortArray, length: Int, total: Long): Segment? {
         var sum = 0.0
         for (i in 0 until length) sum += pcm[i].toDouble() * pcm[i]
         val rms = sqrt(sum / length.coerceAtLeast(1))
@@ -581,17 +610,21 @@ class PracticeSession(val wakeWordId: String, val cutoff: Float) {
         if (speech) {
             speechSamples += length
             silenceSamples = 0
+            if (speechSamples == length.toLong()) segmentStart = total - length
             if (!inSpeech && speechSamples > 16000 * 0.15) {
                 inSpeech = true
                 _state.value = _state.value.copy(speaking = true)
             }
         } else {
+            if (silenceSamples == 0L) segmentEnd = total - length
             silenceSamples += length
             if (silenceSamples > 16000 * 0.5) {
-                if (inSpeech) endSegment()
+                val ended = if (inSpeech) endSegment() else null
                 speechSamples = 0
+                return ended
             }
         }
+        return null
     }
 
     fun onScore(u: ScoreUpdate) {
@@ -604,8 +637,9 @@ class PracticeSession(val wakeWordId: String, val cutoff: Float) {
         if (d.score > segmentPeak) segmentPeak = d.score
     }
 
-    private fun endSegment() {
+    private fun endSegment(): Segment {
         inSpeech = false
+        val segment = Segment(segmentStart, segmentEnd, segmentPeak, segmentDetected)
         val s = _state.value
         _state.value = s.copy(
             attempts = s.attempts + segmentPeak,
@@ -614,6 +648,7 @@ class PracticeSession(val wakeWordId: String, val cutoff: Float) {
         )
         segmentPeak = 0f
         segmentDetected = false
+        return segment
     }
 
     /** A cutoff that would have caught about 90 % of the attempts (never below 0.3). */
@@ -622,5 +657,10 @@ class PracticeSession(val wakeWordId: String, val cutoff: Float) {
         if (peaks.size < 5) return null
         val p10 = peaks[(peaks.size * 0.1).toInt().coerceAtMost(peaks.size - 1)]
         return (p10 * 0.97f).coerceIn(0.3f, 0.99f)
+    }
+
+    companion object {
+        const val MIN_TAKE_SECONDS = 0.4f
+        const val MAX_TAKE_SECONDS = 2.5f
     }
 }

@@ -200,4 +200,45 @@ class AppLogicTest {
         assertTrue(io.github.acidcoke.wwlauncher.models.SelfTestResult(4, 6, "en").message().contains("4 of 6"))
         assertTrue(io.github.acidcoke.wwlauncher.models.SelfTestResult(0, 0, "de").message().contains("No text-to-speech voice for \"de\""))
     }
+
+    @Test
+    fun practiceTryIsReportedWithItsSpeechBoundaries() {
+        val session = io.github.acidcoke.wwlauncher.listening.PracticeSession("okay_nabu", 0.85f, "Jenn")
+        val quiet = ShortArray(160)
+        val loud = ShortArray(160) { if (it % 2 == 0) 8000 else -8000 }
+        var total = 0L
+        var segment: io.github.acidcoke.wwlauncher.listening.PracticeSession.Segment? = null
+        fun feed(chunk: ShortArray, n: Int) = repeat(n) { total += 160; session.onAudio(chunk, 160, total)?.let { segment = it } }
+        feed(quiet, 100)              // 1 s of silence
+        feed(loud, 80)                // 0.8 s of speech, samples 16000..28800
+        feed(quiet, 60)               // 0.6 s of silence ends the try
+        val s = segment!!
+        assertEquals(16000L, s.startSample)
+        assertEquals(28800L, s.endSample)
+        assertTrue(s.isTake)
+        assertEquals(1, session.state.value.attempts.size)
+        // A cough is too short to be a take.
+        assertFalse(io.github.acidcoke.wwlauncher.listening.PracticeSession.Segment(0, 3200, 0f, false).isTake)
+    }
+
+    @Test
+    fun takesAreKeptPerPersonAndPruned() {
+        val dir = kotlin.io.path.createTempDirectory("takes").toFile()
+        try {
+            val store = io.github.acidcoke.wwlauncher.clips.TakeStore(dir)
+            val pcm = ShortArray(16000)
+            store.save("okay_nabu", "Jenn", pcm, 0.9f, true, "BUILTIN", now = 1)
+            store.save("okay_nabu", " ", pcm, 0.4f, false, null, now = 2)
+            store.save("hey_jarvis", "Jenn", pcm, 0.9f, true, null, now = 3)
+            assertEquals(mapOf("Jenn" to 1, "Me" to 1), store.countByPerson("okay_nabu"))
+            assertEquals(listOf(1L, 2L), store.all("okay_nabu").map { it.meta.ts })
+            assertEquals("okay-nabu-mike", io.github.acidcoke.wwlauncher.clips.TakeStore.slug("  Okay/Nabu (Mike) "))
+            for (i in 0 until io.github.acidcoke.wwlauncher.clips.TakeStore.MAX_TAKES + 5) store.save("okay_nabu", "Jenn", ShortArray(10), 0.9f, true, null, now = 100L + i)
+            val jenn = store.all("okay_nabu").filter { it.meta.person == "Jenn" }
+            assertEquals(io.github.acidcoke.wwlauncher.clips.TakeStore.MAX_TAKES, jenn.size)
+            assertEquals(105L, jenn.first().meta.ts) // the oldest went
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }
