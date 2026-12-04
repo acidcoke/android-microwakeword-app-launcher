@@ -22,7 +22,7 @@ package io.github.acidcoke.wwlauncher.fp
  */
 object SuggestedPhrases {
     /** Raise when the lists change, so existing installs get the new entries once. */
-    const val VERSION = 1
+    const val VERSION = 2
 
     const val LANGUAGE = "en"
     const val LABEL_SUFFIX = " (suggested)"
