@@ -12,9 +12,12 @@ import io.github.acidcoke.wwlauncher.kaldi.KaldiModelStore
 import io.github.acidcoke.wwlauncher.kaldi.KaldiVerifier
 import io.github.acidcoke.wwlauncher.kaldi.RemoteKaldiModel
 import io.github.acidcoke.wwlauncher.kaldi.VerifyOutcome
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -48,6 +51,12 @@ class VerificationManager(
 
     private val _status = MutableStateFlow<VerifierStatus>(VerifierStatus.Off)
     val status: StateFlow<VerifierStatus> = _status
+
+    private val downloadScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val _downloadProgress = MutableStateFlow<String?>(null)
+    val downloadProgress: StateFlow<String?> = _downloadProgress
+    private val _downloadResult = MutableStateFlow<String?>(null)
+    val downloadResult: StateFlow<String?> = _downloadResult
 
     fun languageOf(s: AppSettings): String = s.verificationLanguage.ifEmpty { KaldiModelStore.languageFor(Locale.getDefault()) }
 
@@ -115,6 +124,38 @@ class VerificationManager(
 
     /** Words of [phrase] the loaded model cannot recognise (empty if unknown or not loaded). */
     suspend fun unknownWords(phrase: String, s: AppSettings): List<String> = ensureLoaded(s)?.unknownWords(phrase).orEmpty()
+
+    /**
+     * Downloads [model] in a process-wide scope, so leaving the settings screen does not
+     * cancel it. Progress is in [downloadProgress], the outcome in [downloadResult].
+     */
+    fun startDownload(model: RemoteKaldiModel) {
+        if (_downloadProgress.value != null) return
+        _downloadProgress.value = "Downloading ${model.name}…"
+        downloadScope.launch {
+            try {
+                settings.update { it.copy(verificationLanguage = model.lang) }
+                var lastMb = -1L
+                download(model) { done, total ->
+                    val mb = done / 1_000_000
+                    if (mb != lastMb) {
+                        lastMb = mb
+                        _downloadProgress.value = "Downloading ${model.name}: $mb / ${total / 1_000_000} MB"
+                    }
+                }
+                _downloadResult.value = "Speech model installed."
+            } catch (e: Exception) {
+                Log.w(TAG, "speech model download failed", e)
+                _downloadResult.value = "Download failed: ${e.message ?: e.javaClass.simpleName}"
+            } finally {
+                _downloadProgress.value = null
+            }
+        }
+    }
+
+    fun consumeDownloadResult() {
+        _downloadResult.value = null
+    }
 
     suspend fun download(model: RemoteKaldiModel, progress: (Long, Long) -> Unit) {
         val dir = store.download(model, progress)

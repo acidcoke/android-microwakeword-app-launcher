@@ -85,6 +85,7 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun loadRemoteModels() = viewModelScope.launch {
+        remoteModels = null
         remoteModels = try {
             graph.verification.store.available()
         } catch (e: Exception) {
@@ -93,20 +94,12 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun downloadModel(m: RemoteKaldiModel) = viewModelScope.launch {
-        download = "Downloading ${m.name}…"
-        try {
-            update { it.copy(verificationLanguage = m.lang) }.join()
-            graph.verification.download(m) { done, total ->
-                download = "Downloading ${m.name}: ${done / 1_000_000} / ${total / 1_000_000} MB"
-            }
-            message = "Speech model installed."
-        } catch (e: Exception) {
-            message = "Download failed: ${e.message}"
-        } finally {
-            download = null
-        }
-    }
+    val downloadProgress = graph.verification.downloadProgress
+    val downloadResult = graph.verification.downloadResult
+
+    fun downloadModel(m: RemoteKaldiModel) = graph.verification.startDownload(m)
+
+    fun consumeDownloadResult() = graph.verification.consumeDownloadResult()
 
     fun importModel(uri: Uri, language: String) = viewModelScope.launch {
         download = "Installing…"
@@ -154,6 +147,11 @@ fun SettingsScreen(back: () -> Unit) {
     val s by vm.settings.collectAsState()
     val verifier by vm.verifier.collectAsState()
     val kaldiModels by vm.kaldiModels.collectAsState()
+    val downloadProgress by vm.downloadProgress.collectAsState()
+    val downloadResult by vm.downloadResult.collectAsState()
+    LaunchedEffect(downloadResult) {
+        downloadResult?.let { vm.message = it; vm.consumeDownloadResult() }
+    }
     val context = LocalContext.current
     var resumes by remember { mutableIntStateOf(0) }
     LifecycleResumeEffect(Unit) {
@@ -292,12 +290,12 @@ fun SettingsScreen(back: () -> Unit) {
                     },
                 )
                 InfoText("Language: $language" + (installed?.let { " · installed (${it.sizeBytes / 1_000_000} MB)" } ?: ""))
-                vm.download?.let {
+                (vm.download ?: downloadProgress)?.let {
                     Text(it, modifier = Modifier.padding(horizontal = 16.dp))
                     LinearProgressIndicator(Modifier.fillMaxWidth().padding(16.dp))
                 }
                 ButtonRow {
-                    OutlinedButton(onClick = { pickLanguage = true; vm.loadRemoteModels() }) { Text("Download model") }
+                    OutlinedButton(onClick = { pickLanguage = true; vm.loadRemoteModels() }, enabled = downloadProgress == null) { Text("Download model") }
                     OutlinedButton(onClick = { importZip.launch(arrayOf("application/zip")) }) { Text("Import zip") }
                     if (installed != null) OutlinedButton(onClick = { vm.deleteModel(language) }) { Text("Delete") }
                 }
@@ -337,7 +335,7 @@ fun SettingsScreen(back: () -> Unit) {
             title = { Text("Speech model language") },
             text = {
                 Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState())) {
-                    if (models == null) Text("Loading…")
+                    if (models == null) Text("Loading…") else if (models.isEmpty()) Text("No models available.")
                     models?.forEach { m ->
                         TextButton(onClick = { pickLanguage = false; vm.downloadModel(m) }) {
                             Text("${m.lang_text.ifEmpty { m.lang }} · ${m.size_text}")

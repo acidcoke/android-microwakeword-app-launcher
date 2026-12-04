@@ -37,7 +37,15 @@ class KaldiModelStore(private val root: File) {
     fun dirFor(language: String) = File(root, language)
 
     suspend fun available(): List<RemoteKaldiModel> = withContext(Dispatchers.IO) {
-        val text = URL(MODEL_LIST_URL).openStream().use { it.readBytes().decodeToString() }
+        val conn = URL(MODEL_LIST_URL).openConnection() as HttpURLConnection
+        conn.connectTimeout = 15_000
+        conn.readTimeout = 30_000
+        val text = try {
+            if (conn.responseCode != 200) throw IOException("HTTP ${conn.responseCode}")
+            conn.inputStream.use { it.readBytes().decodeToString() }
+        } finally {
+            conn.disconnect()
+        }
         json.decodeFromString<List<RemoteKaldiModel>>(text)
             .filter { it.type == "small" && it.obsolete == "false" }
             .sortedBy { it.lang_text.ifEmpty { it.lang } }
