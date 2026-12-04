@@ -66,11 +66,13 @@ enum class Sensitivity(val label: String) {
         /**
          * A bundled word's preset chosen before it had its own presets is stored as the generic rule's cutoff.
          * Returns that preset's per-word cutoff, so the choice is kept; null if nothing needs to change.
+         * Never makes a word less sensitive than the user had it (hey_mycroft's High is 0.90 where the
+         * generic High was 0.85): then the cutoff stays and shows as "Custom".
          */
         fun migrated(cutoff: Float, manifestCutoff: Float, wakeWordId: String): Float? {
             if (bundled(wakeWordId, manifestCutoff) == null || of(cutoff, manifestCutoff, wakeWordId) != null) return null
             val old = of(cutoff, manifestCutoff) ?: return null
-            return old.cutoff(manifestCutoff, wakeWordId)
+            return old.cutoff(manifestCutoff, wakeWordId).takeIf { it <= cutoff }
         }
 
         fun of(cutoff: Float, manifestCutoff: Float, wakeWordId: String? = null): Sensitivity? =

@@ -7,13 +7,17 @@ package io.github.acidcoke.wwlauncher.fp
  * Source: OHF-Voice/voice-incubator (Apache-2.0) at commit 90fe2b6, `wake.yaml` and
  * `voice_incubator/wake_words.py`. See THIRD_PARTY.md.
  *
- * - okay_nabu: `RATIO_RIVALS`, not the whole confusable list. Those are the confusables
- *   less the 25 ("okay now", "okay new", "okay maybe", …) that a speech recognition model
- *   prefers over many *real* "okay nabu"s. Our Vosk check is such a model, so those 25 would
- *   reject the user's own wake word.
- * - hey_jarvis, hey_mycroft: their confusable lists, measured against recorded and synthetic
- *   near misses with the Voice Incubator's Kaldi verifier. They were not calibrated against a
- *   speech recognition model, so test an entry before relying on it.
+ * - okay_nabu: `RATIO_RIVALS`, not the whole confusable list, less the 11 with invented words
+ *   ("okay dabu", "okay navu", …) that Vosk's English models do not know (checked against the
+ *   lexicon of vosk-model-small-en-us-0.15): a phrase with an unknown word can never be heard.
+ *   `RATIO_RIVALS` leaves out the 25 ("okay now", "okay new", "okay maybe", …) a speech model
+ *   prefers over many real "okay nabu"s. The rest were kept there for a *margin* test (a rival
+ *   must beat the wake phrase by 0.3 per frame), while our check rejects whenever Vosk's best
+ *   decode is the phrase: they can still win on some real wake words.
+ * - hey_jarvis, hey_mycroft: their confusable lists, measured with the Voice Incubator's Kaldi
+ *   verifier, not against a speech recognition model.
+ *
+ * So none is on by default, and the list says to test an entry before turning it on.
  */
 object SuggestedPhrases {
     /** Raise when the lists change, so existing installs get the new entries once. */
@@ -22,12 +26,14 @@ object SuggestedPhrases {
     const val LANGUAGE = "en"
     const val LABEL_SUFFIX = " (suggested)"
 
+    /** An entry added from this list (it may have been switched on since). */
+    fun isSuggested(label: String, text: String?): Boolean = text != null && label == text + LABEL_SUFFIX
+
     val BY_WAKE_WORD: Map<String, List<String>> = mapOf(
         "okay_nabu" to listOf(
-            "bamboo", "dabu", "knobby", "labu", "mabu", "naba", "nabil", "nabo",
-            "nadia", "nadu", "nagu", "nalu", "namu", "nancy", "nanu",
-            "naomi", "napkin", "napu", "naru", "naruto", "nasu", "natalie",
-            "natasha", "nature", "navu", "nebula", "neighbor", "nemo", "nina",
+            "bamboo", "knobby", "naba", "nabil", "nadia", "nadu", "nancy",
+            "naomi", "napkin", "napu", "naruto", "natalie",
+            "natasha", "nature", "nebula", "neighbor", "nemo", "nina",
             "nolan", "noodle", "north", "nova", "nozzle", "nugget", "taboo",
         ).map { "okay $it" },
         "hey_jarvis" to listOf(

@@ -20,12 +20,12 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
 /** Outcome of [TtsSelfTest]: how many synthetic takes of its own phrase the model heard. */
-data class SelfTestResult(val heard: Int, val total: Int, val language: String) {
+data class SelfTestResult(val heard: Int, val total: Int, val language: String, val spoken: String = "") {
     /** What the wake word's page shows. Only ever a warning, never a reason to reject the model. */
     fun message(): String = when {
         total == 0 -> "No text-to-speech voice for \"$language\" is installed on this phone, so the model could not be tried."
-        heard == total -> "It heard its own phrase in all $total synthetic takes at the current cutoff."
-        else -> "It heard its own phrase in $heard of $total synthetic takes at the current cutoff. " +
+        heard == total -> "It heard \"$spoken\" in all $total synthetic takes at the current cutoff."
+        else -> "It heard \"$spoken\" in $heard of $total synthetic takes at the current cutoff. " +
             "Synthetic voices are only a rough guide (some never reach a good model's cutoff): " +
             "try it with your own voice in Practice before changing anything."
     }
@@ -42,10 +42,11 @@ class TtsSelfTest(private val context: Context, private val wakeWords: WakeWordR
     suspend fun run(w: WakeWordEntity): SelfTestResult {
         val language = runCatching { wakeWords.manifestOf(w).trainedLanguages.firstOrNull() }.getOrNull()
             ?.substringBefore('_')?.substringBefore('-')?.ifBlank { null } ?: "en"
-        val dir = File(context.cacheDir, "selftest-${UUID.randomUUID()}").apply { mkdirs() }
+        val spoken = spokenText(w)
+        val dir = withContext(Dispatchers.IO) { File(context.cacheDir, "selftest-${UUID.randomUUID()}").apply { mkdirs() } }
         try {
-            val clips = synthesize(w.phrase, Locale(language), dir)
-            if (clips.isEmpty()) return SelfTestResult(0, 0, language)
+            val clips = synthesize(spoken, Locale(language), dir)
+            if (clips.isEmpty()) return SelfTestResult(0, 0, language, spoken)
             val bytes = wakeWords.modelBytes(w)
             val config = wakeWords.detectorConfig(w)
             val heard = withContext(Dispatchers.Default) {
@@ -53,9 +54,9 @@ class TtsSelfTest(private val context: Context, private val wakeWords: WakeWordR
                     clips.count { pcm -> ModelAnalysis.analyze(model, pcm, config).detected }
                 }
             }
-            return SelfTestResult(heard, clips.size, language)
+            return SelfTestResult(heard, clips.size, language, spoken)
         } finally {
-            dir.deleteRecursively()
+            withContext(NonCancellable + Dispatchers.IO) { dir.deleteRecursively() }
         }
     }
 
@@ -93,7 +94,7 @@ class TtsSelfTest(private val context: Context, private val wakeWords: WakeWordR
                     continue
                 }
                 if (withTimeoutOrNull(TAKE_TIMEOUT_MS) { done.await() } != true) continue
-                runCatching { Wav.read(file).toMono16k() }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { out += it }
+                withContext(Dispatchers.IO) { runCatching { Wav.read(file).toMono16k() }.getOrNull() }?.takeIf { it.isNotEmpty() }?.let { out += it }
             }
             return out
         } finally {
@@ -112,6 +113,15 @@ class TtsSelfTest(private val context: Context, private val wakeWords: WakeWordR
 
     companion object {
         const val TAKES = 6
+
+        /**
+         * Spellings text-to-speech engines say the way the bundled models were trained: "Okay Nabu" is
+         * often read "nay-bu" (the synthetic golden clip also needed "Okay Naboo").
+         */
+        private val TTS_SPELLING = mapOf("okay_nabu" to "Okay Naboo")
+
+        /** What is said: a known spelling, else the word's "spoken as", else its phrase. */
+        fun spokenText(w: WakeWordEntity): String = TTS_SPELLING[w.id] ?: w.spokenAs?.takeIf { it.isNotBlank() } ?: w.phrase
         private val VARIANTS = listOf(1f to 1f, 0.85f to 1f, 1.15f to 1f, 1f to 0.85f, 1f to 1.15f, 0.9f to 1.1f)
         private const val INIT_TIMEOUT_MS = 10_000L
         private const val TAKE_TIMEOUT_MS = 15_000L

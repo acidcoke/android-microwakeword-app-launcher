@@ -69,8 +69,9 @@ import io.github.acidcoke.wwlauncher.models.Sensitivity
 import io.github.acidcoke.wwlauncher.wakeword.ModelManifest
 import io.github.acidcoke.wwlauncher.wakeword.ScoreUpdate
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.runningFold
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -82,10 +83,11 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     val scores = graph.listening.scores.stateIn(viewModelScope, SharingStarted.WhileSubscribed(1000), emptyMap())
 
     /** The last few seconds of each word's score, for the live graph (plan §12.4). */
-    val history = graph.listening.scores
-        .runningFold(ScoreHistory() to emptyMap<String, List<ScoreHistory.Point>>()) { (h, _), snapshot -> h to h.add(snapshot) }
-        .map { it.second }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(1000), emptyMap())
+    val history = flow {
+        // A history of its own for each collection, so nothing from before the screen was left carries over.
+        val h = ScoreHistory()
+        emitAll(graph.listening.scores.map { h.add(it) })
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(1000), emptyMap())
 
     fun setEnabled(id: String, enabled: Boolean) = viewModelScope.launch { graph.wakeWords.setEnabled(id, enabled) }
     fun start() = graph.listening.start()

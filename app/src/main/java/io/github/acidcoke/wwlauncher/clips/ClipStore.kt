@@ -55,7 +55,15 @@ class ClipStore(context: Context, private val db: AppDatabase) {
     fun readFeatures(path: String?): FeatureMatrix? =
         path?.let { File(it) }?.takeIf { it.isFile }?.let { f -> runCatching { f.inputStream().buffered().use { FeatureMatrix.readFrom(it) } }.getOrNull() }
 
+    /** Everything kept, practice takes included (shown in Settings). */
     fun usageBytes(): Long = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+
+    /**
+     * What the storage limit applies to: detections and false-positive entries. Practice takes are
+     * kept like flagged clips and have their own limit ([TakeStore.MAX_TAKES] per person and word);
+     * counting them here would make cleanup delete detection history to make room for them.
+     */
+    fun cappedBytes(): Long = dir.listFiles().orEmpty().filter { it.isFile }.sumOf { it.length() }
 
     data class CleanupResult(val deleted: Int, val usageBytes: Long, val overCap: Boolean)
 
@@ -67,7 +75,7 @@ class ClipStore(context: Context, private val db: AppDatabase) {
     suspend fun cleanup(retentionDays: Int, capMb: Int): CleanupResult = withContext(Dispatchers.IO) {
         val expired = db.detections().expired(System.currentTimeMillis() - retentionDays * DAY_MS)
         deleteDetections(expired)
-        var usage = usageBytes()
+        var usage = cappedBytes()
         val cap = capMb * 1024L * 1024L
         var deleted = expired.size
         if (usage > cap) {
@@ -79,7 +87,7 @@ class ClipStore(context: Context, private val db: AppDatabase) {
                 deleted++
             }
         }
-        usage = usageBytes()
+        usage = cappedBytes()
         CleanupResult(deleted, usage, usage > cap * 9 / 10)
     }
 

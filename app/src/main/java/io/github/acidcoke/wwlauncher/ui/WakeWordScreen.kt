@@ -1,8 +1,5 @@
 package io.github.acidcoke.wwlauncher.ui
 
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.Dispatchers
 import android.app.Application
 import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
@@ -17,6 +14,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -61,17 +59,20 @@ import io.github.acidcoke.wwlauncher.listening.PracticeSession
 import io.github.acidcoke.wwlauncher.models.Sensitivity
 import io.github.acidcoke.wwlauncher.models.TtsSelfTest
 import io.github.acidcoke.wwlauncher.wakeword.ModelManifest
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class WakeWordViewModel(app: Application, val id: String) : AndroidViewModel(app) {
     private val graph = app.graph
     val word = graph.wakeWords.observe(id).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
     val settings = graph.settings.settings.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AppSettings())
     val falsePositiveCount = graph.falsePositives.observe()
-        .map { list -> list.count { it.wakeWordIds == null || id in it.wakeWordIds!! } }
+        .map { list -> list.count { it.entry.enabled && (it.wakeWordIds == null || id in it.wakeWordIds!!) } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
     fun update(transform: (WakeWordEntity) -> WakeWordEntity) = viewModelScope.launch {
@@ -92,7 +93,12 @@ class WakeWordViewModel(app: Application, val id: String) : AndroidViewModel(app
     }
 
     fun unbind() = viewModelScope.launch { graph.wakeWords.unbind(id) }
-    fun delete(done: () -> Unit) = viewModelScope.launch { graph.wakeWords.delete(id); done() }
+    fun delete(done: () -> Unit) = viewModelScope.launch {
+        graph.wakeWords.delete(id)
+        // Its practice takes go with it: they would be exported under a wake word that no longer exists.
+        withContext(Dispatchers.IO) { graph.clips.takes.deleteWakeWord(id) }
+        done()
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -183,7 +189,7 @@ fun WakeWordScreen(id: String, back: () -> Unit, pickApp: () -> Unit, openFalseP
             }
 
             SectionHeader("Synthetic speech check")
-            InfoText("Says \"${w.phrase}\" with this phone's text-to-speech voices and counts how often the model hears it.")
+            InfoText("Says \"${TtsSelfTest.spokenText(w)}\" with this phone's text-to-speech voices and counts how often the model hears it.")
             when (val r = vm.selfTest) {
                 "" -> LinearProgressIndicator(Modifier.fillMaxWidth().padding(16.dp))
                 null -> {}
@@ -192,7 +198,10 @@ fun WakeWordScreen(id: String, back: () -> Unit, pickApp: () -> Unit, openFalseP
             ButtonRow { OutlinedButton(enabled = vm.selfTest != "", onClick = { vm.runSelfTest() }) { Text("Check with synthetic speech") } }
 
             SectionHeader("False positives")
-            InfoText("$fpCount entries apply to this wake word (including global ones).")
+            InfoText(
+                if (fpCount == 0) "No false-positive entry is on for this wake word."
+                else "$fpCount entr${if (fpCount == 1) "y is" else "ies are"} on for this wake word (including global ones).",
+            )
             ButtonRow { OutlinedButton(onClick = openFalsePositives) { Text("Manage false positives") } }
 
             if (settings.verificationEnabled) {
@@ -268,8 +277,8 @@ class PracticeViewModel(app: Application, val id: String) : AndroidViewModel(app
         }
     }
 
-    fun begin(cutoff: Float, person: String) {
-        val s = PracticeSession(id, cutoff, person)
+    fun begin(cutoff: Float) {
+        val s = PracticeSession(id, cutoff)
         graph.listening.practice = s
         session = s
     }
@@ -294,14 +303,15 @@ class PracticeViewModel(app: Application, val id: String) : AndroidViewModel(app
         graph.settings.update { s -> s.copy(micGains = if (gain == 1f) s.micGains - micKey else s.micGains + (micKey to gain)) }
     }
 
-    /** Takes from now on are kept under [person]. */
-    fun setPerson(person: String, cutoff: Float) = viewModelScope.launch {
+    /** Takes from now on are kept under [person] (the runtime reads the name when it saves a take). */
+    fun setPerson(person: String) = viewModelScope.launch {
         graph.settings.update { it.copy(practicePerson = person.trim()) }
-        val old = session
-        if (old != null && old.person != person.trim()) {
-            end()
-            begin(cutoff, person.trim())
-        }
+    }
+
+    /** Deletes [person]'s takes of this wake word. */
+    fun deleteTakes(person: String) = viewModelScope.launch {
+        withContext(Dispatchers.IO) { graph.clips.takes.deletePerson(id, person) }
+        takes = withContext(Dispatchers.IO) { graph.clips.takes.countByPerson(id) }
     }
 
     fun end() {
@@ -336,7 +346,7 @@ fun PracticeScreen(id: String, back: () -> Unit) {
 
     // The session lives in the ListeningController, so it carries over to a restarted runtime.
     LaunchedEffect(w?.id) {
-        if (w != null && vm.session == null) vm.begin(w.cutoff, vm.settings.value.practicePerson)
+        if (w != null && vm.session == null) vm.begin(w.cutoff)
     }
     DisposableEffect(Unit) { onDispose { vm.end() } }
 
@@ -378,7 +388,7 @@ fun PracticeScreen(id: String, back: () -> Unit) {
                     Text("The current sensitivity suits your voice.")
                 }
             }
-            OutlinedButton(onClick = { vm.end(); vm.begin(w.cutoff, settings.practicePerson) }) { Text("Start over") }
+            OutlinedButton(onClick = { vm.end(); vm.begin(w.cutoff) }) { Text("Start over") }
 
             Text("Training takes", style = MaterialTheme.typography.titleMedium)
             if (!settings.recordingConsent || !settings.saveClips) {
@@ -394,11 +404,27 @@ fun PracticeScreen(id: String, back: () -> Unit) {
                     modifier = Modifier.fillMaxWidth(),
                 )
                 if (person.trim() != settings.practicePerson) {
-                    Button(onClick = { vm.setPerson(person, w.cutoff) }) { Text("Use this name") }
+                    Button(onClick = { vm.setPerson(person) }) { Text("Use this name") }
                 }
                 val target = io.github.acidcoke.wwlauncher.clips.TakeStore.TARGET_TAKES
                 if (vm.takes.isEmpty()) Text("No takes kept yet.")
-                vm.takes.forEach { (name, n) -> Text("$name: $n take${if (n == 1) "" else "s"}" + if (n < target) " (about $target is a good number)" else " ✓") }
+                var deletingTakes by remember { mutableStateOf<String?>(null) }
+                vm.takes.forEach { (name, n) ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("$name: $n take${if (n == 1) "" else "s"}" + if (n < target) " (about $target is a good number)" else " ✓", modifier = Modifier.weight(1f))
+                        TextButton(onClick = { deletingTakes = name }) { Text("Delete") }
+                    }
+                }
+                Text("Only tries the model came near are kept, so remarks between tries are left out.", style = MaterialTheme.typography.bodySmall)
+                deletingTakes?.let { name ->
+                    AlertDialog(
+                        onDismissRequest = { deletingTakes = null },
+                        title = { Text("Delete $name's takes?") },
+                        text = { Text("Their recordings of \"${w.phrase}\" are deleted from this phone.") },
+                        confirmButton = { TextButton(onClick = { vm.deleteTakes(name); deletingTakes = null }) { Text("Delete") } },
+                        dismissButton = { TextButton(onClick = { deletingTakes = null }) { Text("Cancel") } },
+                    )
+                }
                 Text("Takes are included in the training export (Settings → Recordings), under positives/.", style = MaterialTheme.typography.bodySmall)
 
                 val micKey = (status as? io.github.acidcoke.wwlauncher.listening.ListeningStatus.Listening)?.microphoneKey

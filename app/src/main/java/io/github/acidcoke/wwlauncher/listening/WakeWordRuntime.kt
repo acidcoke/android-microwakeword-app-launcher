@@ -533,10 +533,6 @@ class WakeWordRuntime(
 
     // ---------------------------------------------------------------- recording for the false-positive list
 
-    /**
-     * Keeps a practice try as a training take (plan §7.3), with a little audio around the speech
-     * (0.25 s before, 0.15 s after, as the Voice Incubator does). Only with the recording consent.
-     */
     /** The fixed gain of the microphone in use (1 when none is set). */
     @Volatile private var inputGain = 1f
 
@@ -549,14 +545,23 @@ class WakeWordRuntime(
         inputGain = device?.key?.let { settings.micGains[it] }?.coerceIn(InputGain.MIN, InputGain.MAX) ?: 1f
     }
 
+    /**
+     * Keeps a practice try as a training take (plan §7.3), with a little audio around the speech
+     * (0.25 s before, 0.15 s after, as the Voice Incubator does). Only with the recording consent,
+     * and only a try the model came near ([PracticeSession.Segment.isTake]), so a remark between
+     * tries is not kept as a positive. The person is read now, not when the session began, so a
+     * name loaded or changed during practice is the one used.
+     */
     private fun keepTake(p: PracticeSession, segment: PracticeSession.Segment) {
-        if (!segment.isTake || !settings.recordingConsent || !settings.saveClips) return
+        val s = settings
+        if (!segment.isTake(p.cutoff) || !s.recordingConsent || !s.saveClips) return
+        val person = s.practicePerson
         val pcm = ring.copyRange(segment.startSample - TAKE_BEFORE, segment.endSample + TAKE_AFTER)
         val running = captureState as? CaptureState.Running
         val gain = inputGain
         scope.launch(Dispatchers.IO) {
             runCatching {
-                graph.clips.takes.save(p.wakeWordId, p.person, pcm, segment.peak, segment.detected, running?.device?.kind?.name, running?.device?.key, gain)
+                graph.clips.takes.save(p.wakeWordId, person, pcm, segment.peak, segment.detected, running?.device?.kind?.name, running?.device?.key, gain)
             }.onFailure { Log.w(TAG, "Could not keep the practice take", it) }
         }
     }
@@ -596,15 +601,20 @@ class WakeWordRuntime(
  * Practice mode (plan §12.4): "say your wake word 10 times". Speech segments are found with
  * a simple energy detector, and each one is scored by the highest window mean the model
  * reached, so near misses show how far the cutoff would have to move. Each try is also
- * reported as a [Segment], so it can be kept as a training take (plan §7.3) by [person].
+ * reported as a [Segment], so it can be kept as a training take (plan §7.3).
  */
-class PracticeSession(val wakeWordId: String, val cutoff: Float, val person: String = "") {
+class PracticeSession(val wakeWordId: String, val cutoff: Float) {
     /** One try: samples of the ring buffer (speech only), its peak score and whether it was detected. */
     data class Segment(val startSample: Long, val endSample: Long, val peak: Float, val detected: Boolean) {
         val seconds: Float get() = (endSample - startSample) / 16000f
 
-        /** Long enough to be the phrase and not a cough, short enough not to be a sentence (Voice Incubator: 0.4–2.5 s). */
-        val isTake: Boolean get() = seconds in MIN_TAKE_SECONDS..MAX_TAKE_SECONDS
+        /**
+         * Worth keeping as a positive: long enough to be the phrase and not a cough, short enough not
+         * to be a sentence (Voice Incubator: 0.4–2.5 s), and the model came at least halfway to
+         * [cutoff], so "that didn't work" or the TV between tries is not kept. Close misses are
+         * kept: they are what training should improve.
+         */
+        fun isTake(cutoff: Float): Boolean = seconds in MIN_TAKE_SECONDS..MAX_TAKE_SECONDS && (detected || peak >= cutoff * MIN_PEAK_FRACTION)
     }
 
     data class State(val attempts: List<Float> = emptyList(), val detections: Int = 0, val speaking: Boolean = false) {
@@ -685,5 +695,8 @@ class PracticeSession(val wakeWordId: String, val cutoff: Float, val person: Str
     companion object {
         const val MIN_TAKE_SECONDS = 0.4f
         const val MAX_TAKE_SECONDS = 2.5f
+
+        /** A try must reach this fraction of the cutoff to be kept as a take. */
+        const val MIN_PEAK_FRACTION = 0.5f
     }
 }

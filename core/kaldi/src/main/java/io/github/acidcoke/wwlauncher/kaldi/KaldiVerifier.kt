@@ -18,11 +18,15 @@ import java.io.File
 class KaldiVerifier(val modelDir: File) : Closeable {
     private val model = Model(modelDir.absolutePath)
 
-    /** Words the model knows, when its lexicon is readable (graph/words.txt). */
+    /**
+     * Words the model knows: its `words.txt`, or for the small models (which have none) the symbol
+     * table of `graph/Gr.fst`. Null if neither is readable; then no phrase is marked or filtered.
+     */
     val vocabulary: Set<String>? = listOf("graph/words.txt", "words.txt")
         .map { File(modelDir, it) }
         .firstOrNull { it.isFile }
         ?.useLines { lines -> lines.map { it.substringBefore(' ') }.filter { it.isNotEmpty() }.toHashSet() }
+        ?: File(modelDir, "graph/Gr.fst").takeIf { it.isFile }?.let { FstSymbols.read(it) }?.takeIf { it.isNotEmpty() }
 
     /** Words of [phrase] that are missing from the lexicon (they cannot be recognised). */
     fun unknownWords(phrase: String): List<String> {

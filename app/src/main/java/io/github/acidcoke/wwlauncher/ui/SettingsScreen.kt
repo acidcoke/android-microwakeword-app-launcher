@@ -74,12 +74,14 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var message by mutableStateOf<String?>(null)
     var storageBytes by mutableStateOf(0L)
+    var takesBytes by mutableStateOf(0L)
         private set
 
     fun update(transform: (AppSettings) -> AppSettings) = viewModelScope.launch { graph.settings.update(transform) }
 
     fun refreshStorage() {
-        storageBytes = graph.clips.usageBytes()
+        storageBytes = graph.clips.cappedBytes()
+        takesBytes = graph.clips.usageBytes() - storageBytes
     }
 
     fun loadRemoteModels() = viewModelScope.launch {
@@ -264,7 +266,10 @@ fun SettingsScreen(back: () -> Unit) {
                 subtitle = "Stored only on this device, for review and for improving models. False triggers are kept until you delete them.")
             LabeledSlider("Delete ordinary detections after", s.detectionRetentionDays.toFloat(), 1f..60f, { "${it.toInt()} days" }) { v -> vm.updateAndCleanup { it.copy(detectionRetentionDays = v.toInt()) } }
             LabeledSlider("Storage limit", s.storageCapMb.toFloat(), 50f..1000f, { "${it.toInt()} MB" }) { v -> vm.updateAndCleanup { it.copy(storageCapMb = v.toInt()) } }
-            InfoText("Using ${vm.storageBytes / 1_000_000} MB.")
+            InfoText(
+                "Using ${vm.storageBytes / 1_000_000} MB." +
+                    if (vm.takesBytes > 0) " Practice takes use ${vm.takesBytes / 1_000_000} MB more; they do not count toward the limit." else "",
+            )
             ButtonRow {
                 OutlinedButton(onClick = { export.launch("wakeword-training.zip") }) { Text("Export for training") }
                 OutlinedButton(onClick = { confirmDelete = true }) { Text("Delete all") }

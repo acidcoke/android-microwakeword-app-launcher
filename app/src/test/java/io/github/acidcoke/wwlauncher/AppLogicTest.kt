@@ -105,6 +105,8 @@ class AppLogicTest {
         // okay_nabu (0.85) set to High under the generic rule was stored as 0.75.
         assertEquals(0.69f, Sensitivity.migrated(Sensitivity.HIGH.cutoff(0.85f), 0.85f, "okay_nabu"))
         assertEquals(0.92f, Sensitivity.migrated(Sensitivity.LOW.cutoff(0.85f), 0.85f, "okay_nabu"))
+        // hey_mycroft's High (0.90) is less sensitive than the generic one (0.85): the user's cutoff stays.
+        assertEquals(null, Sensitivity.migrated(Sensitivity.HIGH.cutoff(0.95f), 0.95f, "hey_mycroft"))
         // Already a per-word preset, a custom cutoff, or a word without its own presets: unchanged.
         assertEquals(null, Sensitivity.migrated(0.69f, 0.85f, "okay_nabu"))
         assertEquals(null, Sensitivity.migrated(0.8f, 0.85f, "okay_nabu"))
@@ -196,14 +198,14 @@ class AppLogicTest {
 
     @Test
     fun selfTestOnlyWarns() {
-        assertTrue(io.github.acidcoke.wwlauncher.models.SelfTestResult(6, 6, "en").message().startsWith("It heard its own phrase in all 6"))
+        assertTrue(io.github.acidcoke.wwlauncher.models.SelfTestResult(6, 6, "en", "Okay Naboo").message().startsWith("It heard \"Okay Naboo\" in all 6"))
         assertTrue(io.github.acidcoke.wwlauncher.models.SelfTestResult(4, 6, "en").message().contains("4 of 6"))
         assertTrue(io.github.acidcoke.wwlauncher.models.SelfTestResult(0, 0, "de").message().contains("No text-to-speech voice for \"de\""))
     }
 
     @Test
     fun practiceTryIsReportedWithItsSpeechBoundaries() {
-        val session = io.github.acidcoke.wwlauncher.listening.PracticeSession("okay_nabu", 0.85f, "Jenn")
+        val session = io.github.acidcoke.wwlauncher.listening.PracticeSession("okay_nabu", 0.85f)
         val quiet = ShortArray(160)
         val loud = ShortArray(160) { if (it % 2 == 0) 8000 else -8000 }
         var total = 0L
@@ -215,10 +217,20 @@ class AppLogicTest {
         val s = segment!!
         assertEquals(16000L, s.startSample)
         assertEquals(28800L, s.endSample)
-        assertTrue(s.isTake)
         assertEquals(1, session.state.value.attempts.size)
-        // A cough is too short to be a take.
-        assertFalse(io.github.acidcoke.wwlauncher.listening.PracticeSession.Segment(0, 3200, 0f, false).isTake)
+        // The model never came near this "try" (no scores were fed): not kept as a positive.
+        assertFalse(s.isTake(0.85f))
+    }
+
+    @Test
+    fun onlyTriesTheModelCameNearAreKept() {
+        fun seg(seconds: Float, peak: Float, detected: Boolean = false) =
+            io.github.acidcoke.wwlauncher.listening.PracticeSession.Segment(0, (seconds * 16000).toLong(), peak, detected)
+        assertTrue(seg(0.8f, 0.9f, detected = true).isTake(0.85f))
+        assertTrue(seg(0.8f, 0.5f).isTake(0.85f))        // a close miss: what training should improve
+        assertFalse(seg(0.8f, 0.2f).isTake(0.85f))       // "that didn't work" between tries
+        assertFalse(seg(0.2f, 0.9f, detected = true).isTake(0.85f)) // too short
+        assertFalse(seg(3.0f, 0.9f, detected = true).isTake(0.85f)) // a sentence
     }
 
     @Test
@@ -253,5 +265,25 @@ class AppLogicTest {
         assertEquals(listOf(true, false, false), points.map { it.aboveCutoff })
         points = h.add(u(5, 0.0f)).getValue("okay_nabu") // frames count from 0 again
         assertEquals(listOf(5L), points.map { it.frameIndex })
+        points = h.add(u(500, 0.0f)).getValue("okay_nabu") // a gap: not joined to the old points
+        assertEquals(listOf(500L), points.map { it.frameIndex })
+    }
+
+    @Test
+    fun takesCanBeDeletedByPersonAndByWakeWord() {
+        val dir = kotlin.io.path.createTempDirectory("takes").toFile()
+        try {
+            val store = io.github.acidcoke.wwlauncher.clips.TakeStore(dir)
+            store.save("okay_nabu", "Jenn", ShortArray(10), 0.9f, true, null, now = 1)
+            store.save("okay_nabu", "Mike", ShortArray(10), 0.9f, true, null, now = 2)
+            store.save("custom-1", "Mike", ShortArray(10), 0.9f, true, null, now = 3)
+            store.deletePerson("okay_nabu", "Jenn")
+            assertEquals(mapOf("Mike" to 1), store.countByPerson("okay_nabu"))
+            store.deleteWakeWord("custom-1")
+            assertTrue(store.all("custom-1").isEmpty())
+            assertEquals(1, store.all().size)
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 }

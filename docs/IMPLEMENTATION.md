@@ -18,7 +18,8 @@ What is built, how it maps to [PLAN.md](PLAN.md), what was verified and what sti
 | Binding rules: missing binding, uninstalled app, two wake words → same app launches once | `AppLogicTest` |
 | Per-word High/Low presets of the bundled words bracket their manifests, round-trip, and old generic choices are moved to them | `AppLogicTest` |
 | Suggested near-miss phrases: no duplicates, "okay now" left out, only installed words, nothing the user typed twice | `AppLogicTest` |
-| Practice tries: speech boundaries, 0.4–2.5 s rule, takes kept per person and pruned to 160 | `AppLogicTest` |
+| Practice tries: speech boundaries, kept only at 0.4–2.5 s and when the model came halfway to the cutoff, takes per person pruned to 160, deleted by person or with their wake word | `AppLogicTest` |
+| Vocabulary of Vosk models without `words.txt`, read from `graph/Gr.fst`'s symbol table (152,217 words in vosk-model-small-en-us-0.15; set `VOSK_GR_FST` to run against it) | `FstSymbolsTest` |
 | Live score history (6 s, republished snapshots added once, reset on a new runtime) | `AppLogicTest` |
 | Fixed input gain: clipping, speech level of a take, when a gain is suggested | `AudioUtilTest` |
 | Kaldi decision rule (reject / accept / strict) | `PhraseMatcherTest` |
@@ -62,10 +63,10 @@ Nothing below could be run without a device. The code follows the platform docum
 | §3 Architecture | `:app`, `:core:wakeword`, `:core:audio`, `:core:data`, `:core:kaldi`. The frontend runs once per chunk, and every model consumes its features. `:core:intents` is later (command mode). |
 | §4.1–4.2 Engine | TFLM via the NDK, vendored from upstream (`scripts/vendor_third_party.sh`), ESPHome's frontend settings and 20-op resolver, resource variables in a separate arena, readable load errors (unsupported op names etc.). |
 | §4.3 Detection | Sliding-window mean > cutoff (cutoff/window/cooldown changeable at runtime), 4 s noise warm-up, arbiter (≈300 ms, highest normalised score). See "Deviations". |
-| §4.4 Models | ESPHome manifest format; 4 bundled models + internal `stop`. Own High/Low presets for okay_nabu, hey_jarvis and hey_mycroft; their near-miss phrases from the Voice Incubator are added, switched off, to the typed false-positive list (for okay_nabu only those a speech recogniser does not mistake real wake words for). |
+| §4.4 Models | ESPHome manifest format; 4 bundled models + internal `stop`. Own High/Low presets for okay_nabu, hey_jarvis and hey_mycroft; their near-miss phrases from the Voice Incubator are added, switched off and folded away, to the typed false-positive list (for okay_nabu only those a speech recogniser does not mistake real wake words for, and none with words Vosk's English lexicon lacks). |
 | §5 Platform | Default assistant (`VoiceInteractionService`, session, dummy recognition service), foreground service fallback, overlay / accessibility / full-screen paths, `<queries>`, "tap to resume", battery and OEM guidance. |
 | §6.1 Direct mode | Many-to-one bindings (unique per wake word), same-app double fire launches once, missing/uninstalled app notifications, app picker with search, "by app" view, `mode` column. |
-| §7 False positives | Clip capture (3 s before, 1 s after) and probability trace, "Not me" (notification and history), undo, spoken "Stop", practice tries kept as training takes by person (exported under `positives/takes/`), DTW reject set with per-entry thresholds calibrated against true positives, close-to-wake-word warning, "would trigger?" test, export zip with `negatives/`, `positives/`, `metadata.csv`, retention, storage cap, delete all, consent. |
+| §7 False positives | Clip capture (3 s before, 1 s after) and probability trace, "Not me" (notification and history), undo, spoken "Stop", practice tries kept as training takes by person (exported under `positives/takes/`, not counted toward the storage limit), DTW reject set with per-entry thresholds calibrated against true positives, close-to-wake-word warning, "would trigger?" test, export zip with `negatives/`, `positives/`, `metadata.csv`, retention, storage cap, delete all, consent. |
 | §7.4 Kaldi | Optional and off by default. Vosk grammar with typed phrases + "spoken as" + `[unk]`, confidence threshold, strict mode, vocabulary check, model list download with MD5 check or zip import. If the model is missing or fails, detections are accepted and a warning is shown. |
 | §8 Data | Room entities as planned (cross-ref table + `appliesToAll` instead of a nullable key), settings as one JSON document in DataStore. |
 | §12 Accessibility | Feedback channels (sound, vibration, speech, torch flash), no feedback before the final verdict (a rejection is silent unless asked for), screen-reader speech is ignored, Quick Settings tile, accessibility button, home-screen shortcut per binding, Low/Medium/High presets plus Advanced, practice mode, live score graph against the cutoff with a text readout. |
@@ -85,6 +86,8 @@ Nothing below could be run without a device. The code follows the platform docum
 - **Echo cancellation is global**, not per wake word. All words share one `AudioRecord`.
 - **"Stop" model bundled** without a confirmed licence. Confirm before publishing (see THIRD_PARTY.md).
 - **Strings** are inline in Compose (English only). Move them to resources before translating.
+- **Choosing a per-word preset never lowers sensitivity on update.** A High chosen under the old generic rule moves to the
+  word's own High only if that is at least as sensitive; hey_mycroft's (0.90) is not, so 0.85 stays and shows as "Custom".
 - **Per-word presets keep Medium at the manifest's cutoff.** The Voice Incubator runs 0.4 / 0.5 / 0.7 with a second check on
   a server behind it; this app has none by default, so only High and Low moved.
 - **The input gain only boosts** (×1 to ×8, to about −20 dBFS for the loud 10% of a take's frames). A loud mic is left alone.

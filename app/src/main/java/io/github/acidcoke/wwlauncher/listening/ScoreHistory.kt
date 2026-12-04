@@ -19,9 +19,10 @@ class ScoreHistory(private val capacity: Int = CAPACITY) {
         for ((id, u) in snapshot) {
             val list = points.getOrPut(id) { ArrayDeque() }
             val last = list.lastOrNull()
-            // A republished snapshot adds nothing; a new runtime starts counting frames again.
+            // A republished snapshot adds nothing. A new runtime starts counting frames again, and after a
+            // gap (nobody watching, listening paused) the old points are not joined to the new ones.
             if (last != null && u.frameIndex == last.frameIndex) continue
-            if (last != null && u.frameIndex < last.frameIndex) list.clear()
+            if (last != null && (u.frameIndex < last.frameIndex || u.frameIndex - last.frameIndex > MAX_GAP_FRAMES)) list.clear()
             list.addLast(Point(u.frameIndex, u.mean, u.cutoff))
             while (list.size > capacity) list.removeFirst()
         }
@@ -31,5 +32,8 @@ class ScoreHistory(private val capacity: Int = CAPACITY) {
     companion object {
         /** 6 s at one snapshot per 100 ms. */
         const val CAPACITY = 60
+
+        /** Snapshots come every 10–12 frames; more than this between two means a gap (0.5 s). */
+        const val MAX_GAP_FRAMES = 50L
     }
 }

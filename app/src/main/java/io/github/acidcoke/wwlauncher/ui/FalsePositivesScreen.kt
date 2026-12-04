@@ -51,16 +51,18 @@ import io.github.acidcoke.wwlauncher.audio.CaptureState
 import io.github.acidcoke.wwlauncher.data.AppSettings
 import io.github.acidcoke.wwlauncher.data.FalsePositiveSource
 import io.github.acidcoke.wwlauncher.data.FalsePositiveWithTargets
+import io.github.acidcoke.wwlauncher.fp.SuggestedPhrases
 import io.github.acidcoke.wwlauncher.fp.TriggerTest
 import io.github.acidcoke.wwlauncher.graph
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.util.concurrent.atomic.AtomicInteger
 
 /** Records a few seconds with the selected microphone: from the running listener if possible. */
 object OneShotRecorder {
@@ -100,6 +102,21 @@ class FalsePositivesViewModel(app: Application, private val wakeWordId: String?)
         list.filter { wakeWordId == null || it.wakeWordIds == null || wakeWordId in it.wakeWordIds!! }
             .map { it to (it.wakeWordIds?.joinToString(", ") { id -> names[id] ?: id } ?: "All wake words") }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    /**
+     * Words of each typed entry the speech model does not know (plan §7.4): such a phrase can never
+     * be heard. Empty while verification is off or no model is loaded.
+     */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val unknownWords = combine(entries, settings) { list, s -> list to s }
+        .mapLatest { (list, s) ->
+            if (!s.verificationEnabled) return@mapLatest emptyMap()
+            list.mapNotNull { (fp, _) ->
+                val text = fp.entry.text?.takeIf { fp.entry.source == FalsePositiveSource.TYPED } ?: return@mapNotNull null
+                graph.verification.unknownWords(text, s).takeIf { it.isNotEmpty() }?.let { fp.entry.id to it }
+            }.toMap()
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
     var busy by mutableStateOf<String?>(null)
         private set
@@ -184,6 +201,7 @@ fun FalsePositivesScreen(wakeWordId: String?, back: () -> Unit) {
     val vm: FalsePositivesViewModel = viewModel(key = "fp-$wakeWordId") { FalsePositivesViewModel(app, wakeWordId) }
     val entries by vm.entries.collectAsState()
     val settings by vm.settings.collectAsState()
+    val unknown by vm.unknownWords.collectAsState()
     var adding by remember { mutableStateOf<AddKind?>(null) }
     var pendingImport by remember { mutableStateOf<Uri?>(null) }
     var renaming by remember { mutableStateOf<FalsePositiveWithTargets?>(null) }
@@ -215,8 +233,11 @@ fun FalsePositivesScreen(wakeWordId: String?, back: () -> Unit) {
                 Text(it, modifier = Modifier.padding(horizontal = 16.dp))
                 LinearProgressIndicator(Modifier.fillMaxWidth().padding(16.dp))
             }
+            // Suggested phrases that are still off are folded away, so the user's own entries come first.
+            val (suggestedOff, own) = entries.partition { (fp, _) -> !fp.entry.enabled && SuggestedPhrases.isSuggested(fp.entry.label, fp.entry.text) }
+            var showSuggested by remember { mutableStateOf(false) }
             LazyColumn(Modifier.fillMaxSize()) {
-                items(entries, key = { it.first.entry.id }) { (fp, targets) ->
+                val entryItem: @Composable (FalsePositiveWithTargets, String) -> Unit = { fp, targets ->
                     val e = fp.entry
                     val typedDisabled = e.source == FalsePositiveSource.TYPED && !settings.verificationEnabled
                     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
@@ -225,6 +246,15 @@ fun FalsePositivesScreen(wakeWordId: String?, back: () -> Unit) {
                                 Text(e.label, style = MaterialTheme.typography.titleMedium, color = if (typedDisabled) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
                                 Text("${e.source.name.lowercase().replaceFirstChar { it.uppercase() }} · $targets", style = MaterialTheme.typography.bodySmall)
                                 if (typedDisabled) Text("Needs verification turned on", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                                unknown[e.id]?.let { words ->
+                                    Text(
+                                        "The speech model does not know: ${words.joinToString()}. This phrase can never be heard; respell it.",
+                                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
+                                    )
+                                }
+                                if (SuggestedPhrases.isSuggested(e.label, e.text)) {
+                                    Text("Suggested: test it with your voice before turning it on, as it can also catch your wake word.", style = MaterialTheme.typography.bodySmall)
+                                }
                             }
                             Switch(checked = e.enabled, onCheckedChange = { vm.setEnabled(e.id, it) }, modifier = Modifier.semantics { contentDescription = "Use ${e.label}" })
                         }
@@ -239,6 +269,15 @@ fun FalsePositivesScreen(wakeWordId: String?, back: () -> Unit) {
                         }
                     }
                     HorizontalDivider()
+                }
+                items(own, key = { it.first.entry.id }) { (fp, targets) -> entryItem(fp, targets) }
+                if (suggestedOff.isNotEmpty()) {
+                    item(key = "suggested-header") {
+                        TextButton(onClick = { showSuggested = !showSuggested }, modifier = Modifier.padding(horizontal = 8.dp)) {
+                            Text((if (showSuggested) "Hide" else "Show") + " ${suggestedOff.size} suggested phrases (off)")
+                        }
+                    }
+                    if (showSuggested) items(suggestedOff, key = { it.first.entry.id }) { (fp, targets) -> entryItem(fp, targets) }
                 }
             }
         }

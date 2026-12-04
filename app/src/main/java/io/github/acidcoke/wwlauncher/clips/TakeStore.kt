@@ -78,6 +78,19 @@ class TakeStore(val dir: File) {
         return InputGain.suggest(levels, currentGain)
     }
 
+    /** Deletes [person]'s takes of one wake word. */
+    fun deletePerson(wakeWordId: String, person: String) {
+        all(wakeWordId).filter { it.meta.person == person }.forEach { t ->
+            t.wav.delete()
+            File(t.wav.path.removeSuffix(".wav") + ".json").delete()
+        }
+    }
+
+    /** Deletes every take of a wake word (when the wake word is deleted). */
+    fun deleteWakeWord(wakeWordId: String) {
+        File(dir, safe(wakeWordId)).deleteRecursively()
+    }
+
     fun deleteAll() {
         dir.deleteRecursively()
     }
