@@ -31,8 +31,8 @@ data class ModelManifest(
         if (type != "micro") add("Manifest type is \"$type\", expected \"micro\"")
         if (wakeWord.isBlank()) add("The wake_word field is empty")
         if (model.isBlank()) add("The model field is empty")
-        if (!(micro.probabilityCutoff > 0f && micro.probabilityCutoff < 1f)) {
-            add("probability_cutoff must be between 0 and 1")
+        if (!(micro.probabilityCutoff > 0f && micro.probabilityCutoff <= 1f)) {
+            add("probability_cutoff must be above 0 and at most 1")
         }
         if (micro.slidingWindowSize !in 1..100) add("sliding_window_size must be between 1 and 100")
         if (micro.featureStepSize != SUPPORTED_STEP_MS) {
@@ -45,6 +45,13 @@ data class ModelManifest(
     companion object {
         const val SUPPORTED_STEP_MS = 10
 
+        /**
+         * The highest cutoff a model runs at. The detector fires when the window's mean is *above* the
+         * cutoff, so a manifest's 1.0 would never fire; such models are run at this instead, as the
+         * Voice Incubator does (one catalog model heard nothing at 1.0 and all its test clips at 0.99).
+         */
+        const val MAX_CUTOFF = 0.99f
+
         val json = Json {
             ignoreUnknownKeys = true
             isLenient = true
@@ -52,7 +59,10 @@ data class ModelManifest(
             encodeDefaults = true
         }
 
-        /** Parses a manifest; throws [IllegalArgumentException] with a readable reason. */
+        /**
+         * Parses a manifest; throws [IllegalArgumentException] with a readable reason.
+         * A cutoff above [MAX_CUTOFF] comes back as [MAX_CUTOFF].
+         */
         fun parse(text: String): ModelManifest {
             val manifest = try {
                 json.decodeFromString(serializer(), text)
@@ -61,7 +71,15 @@ data class ModelManifest(
             }
             val problems = manifest.problems()
             require(problems.isEmpty()) { problems.joinToString("; ") }
-            return manifest
+            if (manifest.micro.probabilityCutoff <= MAX_CUTOFF) return manifest
+            return manifest.copy(micro = manifest.micro.copy(probabilityCutoff = MAX_CUTOFF))
         }
+
+        /**
+         * Orders candidate manifest file names so the result does not depend on zip or picker order.
+         * Tater's catalog ships `x.esphome.json` beside `x.json` with the same content: the plain one comes first.
+         */
+        fun preferredOrder(names: Collection<String>): List<String> =
+            names.sortedWith(compareBy<String>({ it.endsWith(".esphome.json", ignoreCase = true) }, { it.lowercase() }))
     }
 }

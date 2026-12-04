@@ -29,7 +29,8 @@ class ModelImporter(private val context: Context) {
         val files = uris.associate { displayName(it) to it }
         val zip = files.entries.firstOrNull { it.key.endsWith(".zip", true) }
         if (zip != null) return@withContext fromZip(open(zip.value, MAX_ZIP_BYTES))
-        val manifestEntry = files.entries.firstOrNull { it.key.endsWith(".json", true) }
+        val manifestName = ModelManifest.preferredOrder(files.keys.filter { it.endsWith(".json", true) }).firstOrNull()
+        val manifestEntry = manifestName?.let { files.entries.first { e -> e.key == it } }
             ?: throw IOException("Pick the wake word's .json manifest together with its .tflite model, or a .zip with both")
         val manifestText = open(manifestEntry.value, MAX_MANIFEST_BYTES).decodeToString()
         val manifest = ModelManifest.parse(manifestText)
@@ -122,9 +123,9 @@ class ModelImporter(private val context: Context) {
                 entries[name] = data
             }
         }
-        val manifests = entries.filterKeys { it.endsWith(".json", true) }
-        for ((_, data) in manifests) {
-            val text = data.decodeToString()
+        val manifests = ModelManifest.preferredOrder(entries.keys.filter { it.endsWith(".json", true) })
+        for (manifestName in manifests) {
+            val text = entries.getValue(manifestName).decodeToString()
             val manifest = runCatching { ModelManifest.parse(text) }.getOrNull() ?: continue
             val modelName = manifest.model.substringAfterLast('/')
             if (modelName in tooLarge) {

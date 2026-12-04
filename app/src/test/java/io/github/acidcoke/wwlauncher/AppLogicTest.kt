@@ -132,4 +132,24 @@ class AppLogicTest {
         val e = runCatching { ModelImporter.parseZip(zip) }.exceptionOrNull()
         assertTrue(e?.message, e?.message?.contains("larger than") == true)
     }
+
+    @Test
+    fun plainManifestWinsOverEsphomeTwinInZip() {
+        val dir = File("src/main/assets/wakeword")
+        val plain = File(dir, "alexa.json").readText()
+        val twin = plain.replace("\"Alexa\"", "\"Alexa twin\"")
+        // Whichever order the zip has, the plain .json is read.
+        for (twinFirst in listOf(true, false)) {
+            val zip = ByteArrayOutputStream().also { out ->
+                ZipOutputStream(out).use { z ->
+                    val entries = listOf("alexa.esphome.json" to twin, "alexa.json" to plain)
+                    for ((name, text) in if (twinFirst) entries else entries.reversed()) {
+                        z.putNextEntry(ZipEntry(name)); z.write(text.toByteArray()); z.closeEntry()
+                    }
+                    z.putNextEntry(ZipEntry("alexa.tflite")); z.write(File(dir, "alexa.tflite").readBytes()); z.closeEntry()
+                }
+            }.toByteArray()
+            assertFalse(ModelImporter.parseZip(zip).manifestJson.contains("Alexa twin"))
+        }
+    }
 }

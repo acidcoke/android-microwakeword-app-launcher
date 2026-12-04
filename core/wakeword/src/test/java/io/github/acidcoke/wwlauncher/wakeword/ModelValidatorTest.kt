@@ -50,4 +50,30 @@ class ModelValidatorTest {
         assertEquals(10, m.micro.featureStepSize)
         assertEquals(m, ModelManifest.parse(m.toJson()))
     }
+
+    @Test
+    fun cutoffOfOneRunsAt099() {
+        val m = ModelManifest.parse("""{"type":"micro","wake_word":"Hey Athena","model":"a.tflite","micro":{"probability_cutoff":1.0,"sliding_window_size":5}}""")
+        assertEquals(ModelManifest.MAX_CUTOFF, m.micro.probabilityCutoff)
+        val kept = ModelManifest.parse("""{"type":"micro","wake_word":"Hi","model":"a.tflite","micro":{"probability_cutoff":0.97,"sliding_window_size":5}}""")
+        assertEquals(0.97f, kept.micro.probabilityCutoff)
+    }
+
+    @Test
+    fun cutoffOutsideZeroToOneIsRejected() {
+        for (cutoff in listOf("0", "-0.1", "1.01")) {
+            val r = runCatching {
+                ModelManifest.parse("""{"type":"micro","wake_word":"Hi","model":"a.tflite","micro":{"probability_cutoff":$cutoff,"sliding_window_size":5}}""")
+            }
+            assertTrue(cutoff, r.exceptionOrNull()?.message?.contains("probability_cutoff") == true)
+        }
+    }
+
+    @Test
+    fun plainManifestIsPreferredOverEsphomeTwin() {
+        assertEquals(
+            listOf("hey_tater.json", "hey_tater.esphome.json"),
+            ModelManifest.preferredOrder(listOf("hey_tater.esphome.json", "hey_tater.json")),
+        )
+    }
 }
