@@ -105,6 +105,32 @@ class FalsePositiveRepository(
         return AddResult(id)
     }
 
+    /**
+     * Adds the bundled wake words' near-miss phrases ([SuggestedPhrases]) as typed entries,
+     * switched off. Phrases an entry already has for that wake word are skipped.
+     */
+    suspend fun addSuggestedPhrases(): Int = withContext(Dispatchers.IO) {
+        val installed = wakeWords.all().map { it.wakeWord.id }.toSet()
+        val existing = dao.all().filter { it.entry.source == FalsePositiveSource.TYPED }.flatMap { fp ->
+            val text = fp.entry.text?.lowercase() ?: return@flatMap emptyList()
+            (fp.wakeWordIds ?: installed).map { it to text }
+        }.toSet()
+        val missing = SuggestedPhrases.missing(installed, existing)
+        for ((wakeWordId, phrase) in missing) {
+            dao.insertWithTargets(
+                FalsePositiveEntity(
+                    label = phrase + SuggestedPhrases.LABEL_SUFFIX,
+                    source = FalsePositiveSource.TYPED,
+                    text = phrase,
+                    language = SuggestedPhrases.LANGUAGE,
+                    enabled = false,
+                ),
+                setOf(wakeWordId),
+            )
+        }
+        missing.size
+    }
+
     suspend fun setEnabled(id: Long, enabled: Boolean) = dao.setEnabled(id, enabled)
     suspend fun rename(id: Long, label: String) = dao.rename(id, label)
     suspend fun setTargets(id: Long, wakeWordIds: Set<String>?) = dao.setTargets(id, wakeWordIds)

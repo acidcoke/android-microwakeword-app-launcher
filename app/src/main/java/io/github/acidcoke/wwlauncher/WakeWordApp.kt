@@ -10,6 +10,7 @@ import io.github.acidcoke.wwlauncher.data.AppDatabase
 import io.github.acidcoke.wwlauncher.data.SettingsRepository
 import io.github.acidcoke.wwlauncher.feedback.Feedback
 import io.github.acidcoke.wwlauncher.fp.FalsePositiveRepository
+import io.github.acidcoke.wwlauncher.fp.SuggestedPhrases
 import io.github.acidcoke.wwlauncher.launch.AppLauncher
 import io.github.acidcoke.wwlauncher.listening.ConditionMonitor
 import io.github.acidcoke.wwlauncher.listening.ListeningController
@@ -32,6 +33,10 @@ class WakeWordApp : Application() {
         registerActivityLifecycleCallbacks(ForegroundTracker)
         graph.scope.launch {
             graph.wakeWords.syncBundled()
+            if (graph.settings.current().suggestedPhrasesVersion < SuggestedPhrases.VERSION) {
+                graph.falsePositives.addSuggestedPhrases()
+                graph.settings.update { it.copy(suggestedPhrasesVersion = SuggestedPhrases.VERSION) }
+            }
             graph.installedApps.refreshMissingBindings(graph.db)
             val s = graph.settings.current()
             graph.clips.cleanup(s.detectionRetentionDays, s.storageCapMb)

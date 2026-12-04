@@ -63,6 +63,8 @@ data class AppSettings(
     val strictVerification: Boolean = false,
     val verificationConfidence: Float = 0.6f,
     val unloadVerifierWhenIdle: Boolean = false,
+    /** Version of the suggested near-miss phrases already added to the list (plan §4.4). */
+    val suggestedPhrasesVersion: Int = 0,
 
     // Voice Access control (plan §12.5), opt-in
     val voiceAccessStop: Boolean = false,

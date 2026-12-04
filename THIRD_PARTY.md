@@ -10,6 +10,7 @@
 | `stop` model | `app/src/main/assets/wakeword/stop.*` | github.com/kahrendt/microWakeWord, release `stop` | **To confirm before publishing** (plan §7.1): the file is a release asset of that repository; check its licence covers redistribution. |
 | Vosk Android | Maven `com.alphacephei:vosk-android` | alphacephei.com | Apache-2.0 |
 | Vosk speech models | downloaded on demand, not bundled | alphacephei.com/vosk/models | per model (mostly Apache-2.0) |
+| Suggested near-miss phrases for the bundled wake words | `app/src/main/java/.../fp/SuggestedPhrases.kt` | github.com/OHF-Voice/voice-incubator @ `90fe2b6` (`wake.yaml`, `voice_incubator/wake_words.py`) | Apache-2.0 |
 | Golden test clips | `core/wakeword/src/test/resources/golden` | synthesised with Piper, voice `en_US-ljspeech-medium` | LJ Speech dataset: public domain |
 
 `scripts/vendor_third_party.sh` regenerates `third_party/` from these pinned versions.

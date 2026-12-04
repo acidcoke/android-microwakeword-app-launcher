@@ -180,4 +180,17 @@ class AppLogicTest {
             assertFalse(ModelImporter.parseZip(zip).manifestJson.contains("Alexa twin"))
         }
     }
+
+    @Test
+    fun suggestedPhrasesAreAddedOncePerWakeWord() {
+        val all = io.github.acidcoke.wwlauncher.fp.SuggestedPhrases
+        // The phrases a speech recogniser mistakes real "okay nabu"s for are left out on purpose.
+        assertFalse("okay now" in all.BY_WAKE_WORD.getValue("okay_nabu"))
+        all.BY_WAKE_WORD.forEach { (id, phrases) -> assertEquals(id, phrases.size, phrases.toSet().size) }
+        // Only installed words, and not what the user already typed.
+        val missing = all.missing(setOf("okay_nabu", "alexa"), setOf("okay_nabu" to "okay natalie"))
+        assertTrue(missing.all { it.first == "okay_nabu" })
+        assertFalse(("okay_nabu" to "okay natalie") in missing)
+        assertEquals(all.BY_WAKE_WORD.getValue("okay_nabu").size - 1, missing.size)
+    }
 }
