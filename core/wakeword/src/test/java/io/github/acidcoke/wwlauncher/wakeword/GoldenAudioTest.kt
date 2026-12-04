@@ -64,6 +64,34 @@ class GoldenAudioTest {
         }
     }
 
+    /**
+     * Per-frame outputs on 3,000 frames of features no clip produces (half the wake word clips'
+     * features with noise, half uniform noise, 2% saturated), against TFLite Micro: catches
+     * rounding or quantisation drift the clips never reach (as the Voice Incubator's
+     * check_mixednet.py does). Inputs and outputs come from tools/golden/reference.py.
+     */
+    @Test
+    fun outputsOnRandomFeaturesMatchTfliteMicroExactly() {
+        val bytes = TestData.resource("golden/random_features.bin")
+        val features = ShortArray(bytes.size / 2) { i -> ((bytes[2 * i].toInt() and 0xFF) or (bytes[2 * i + 1].toInt() shl 8)).toShort() }
+        val frames = features.size / 40
+        assertEquals(3000, frames)
+        val reference = kotlinx.serialization.json.Json.parseToJsonElement(
+            TestData.resource("golden/reference_random.json").decodeToString(),
+        ).jsonObject
+        for (name in TestData.modelNames) {
+            val expected = reference[name]!!.jsonArray.map { it.jsonPrimitive.int }.toIntArray()
+            MicroWakeWordModel.loadOrThrow(TestData.modelBytes(name)).use { model ->
+                val raw = IntArray(frames)
+                val idx = IntArray(frames)
+                val n = model.process(features, 0, frames, raw, idx)
+                assertArrayEquals("$name random", expected, raw.copyOf(n))
+            }
+            // The reference must exercise the whole output range, or this test proves little.
+            assertTrue("$name: reference never fires", expected.any { it > 200 })
+        }
+    }
+
     @Test
     fun detectionsMatchFullTflite() {
         for (name in TestData.modelNames) for (clip in TestData.clipNames) {

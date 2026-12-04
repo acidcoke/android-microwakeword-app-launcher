@@ -23,6 +23,10 @@ import numpy as np
 from pymicro_wakeword import MicroWakeWord, MicroWakeWordFeatures
 
 
+RANDOM_SEED = 1234
+RANDOM_FRAMES = 3000
+
+
 def read_wav(path: Path) -> bytes:
     with wave.open(str(path), "rb") as w:
         assert w.getframerate() == 16000 and w.getnchannels() == 1 and w.getsampwidth() == 2
@@ -115,6 +119,33 @@ def main() -> None:
     ]
     (audio_dir / "reference_features_okay_nabu.json").write_text(json.dumps(feats))
     (audio_dir / "reference.json").write_text(json.dumps(reference, indent=1))
+
+    # Random features (as the Voice Incubator's check_mixednet.py does): inputs no speech
+    # produces, including values that saturate the int8 quantisation, to catch rounding
+    # differences the clips never reach. Stored as uint16 little-endian, frames x 40, in the
+    # frontend's own units (x 0.0390625 = the float features the model sees).
+    # Half are uniform noise; half are the wake word clips' own features with noise added,
+    # so the outputs cover the whole 0..255 range and not only "no wake word".
+    rng = np.random.default_rng(RANDOM_SEED)
+    speech = []
+    for clip in ("okay_nabu", "hey_jarvis", "hey_mycroft", "alexa", "stop"):
+        for f in MicroWakeWordFeatures().process_streaming(read_wav(audio_dir / f"{clip}.wav")):
+            speech.append(np.round(f.reshape(40) / 0.0390625))
+    speech = np.array(speech)
+    half = RANDOM_FRAMES // 2
+    noisy = np.tile(speech, (half // len(speech) + 1, 1))[:half] + rng.integers(-60, 61, size=(half, 40))
+    uniform = rng.integers(0, 1024, size=(RANDOM_FRAMES - half, 40))
+    random_u16 = np.concatenate([noisy, uniform]).clip(0, 4095).astype(np.uint16)
+    extremes = rng.random(size=random_u16.shape)
+    random_u16[extremes < 0.01] = 0
+    random_u16[extremes > 0.99] = 4095
+    (audio_dir / "random_features.bin").write_bytes(random_u16.astype("<u2").tobytes())
+    random_features = [row.reshape(1, 1, 40).astype(np.float32) * np.float32(0.0390625) for row in random_u16]
+    random_reference = {
+        manifest.stem: tflm_raw_outputs(manifest.parent / f"{manifest.stem}.tflite", random_features)
+        for manifest in sorted(Path(args.models).glob("*.json"))
+    }
+    (audio_dir / "reference_random.json").write_text(json.dumps(random_reference))
 
 
 if __name__ == "__main__":
