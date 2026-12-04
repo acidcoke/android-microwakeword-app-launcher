@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
 import android.widget.Toast
+import io.github.acidcoke.wwlauncher.access.WakeAccessibilityService
 import io.github.acidcoke.wwlauncher.graph
 
 /**
@@ -25,7 +26,10 @@ class LaunchTrampolineActivity : Activity() {
             finish()
             return
         }
-        val wake = intent.getBooleanExtra(EXTRA_WAKE, true)
+        // Voice Access is how some users unlock (they speak the PIN): it must start on the lock
+        // screen, so the screen always turns on and no unlock is requested first.
+        val voiceAccess = target.packageName == WakeAccessibilityService.VOICE_ACCESS_PACKAGE
+        val wake = voiceAccess || intent.getBooleanExtra(EXTRA_WAKE, true)
         if (Build.VERSION.SDK_INT >= 27) {
             setShowWhenLocked(true)
             setTurnScreenOn(wake)
@@ -36,7 +40,7 @@ class LaunchTrampolineActivity : Activity() {
         graph.notifications.cancelLaunch()
 
         val km = getSystemService(KeyguardManager::class.java)
-        if (km.isKeyguardLocked && !target.home) {
+        if (km.isKeyguardLocked && !target.home && !voiceAccess) {
             km.requestDismissKeyguard(this, object : KeyguardManager.KeyguardDismissCallback() {
                 override fun onDismissSucceeded() = open(target)
                 override fun onDismissCancelled() = finish()
