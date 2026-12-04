@@ -148,6 +148,7 @@ fun OnboardingScreen(onDone: () -> Unit) {
                             "• Smart Lock (a trusted Bluetooth device or place) keeps it unlocked, or\n" +
                             "• face unlock unlocks it when you look at it.\n" +
                             "With only a PIN, pattern or fingerprint, Android asks you to unlock first.\n\n" +
+                            "To enter a PIN by voice, turn on two settings in Voice Access: \"Activate on lock screen\" and, under the screen wake-up listening behaviour, \"always start listening\". Keep \"Wake the screen on detection\" on here: then a wake word turns the screen on, Voice Access starts, you say the words shown on the PIN pad, and the app opens.\n\n" +
                             "Say \"Stop\" within a few seconds to cancel a launch that you did not want.",
                         style = MaterialTheme.typography.bodyLarge,
                     )

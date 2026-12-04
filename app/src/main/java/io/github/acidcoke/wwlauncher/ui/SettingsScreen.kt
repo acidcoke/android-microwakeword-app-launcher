@@ -188,6 +188,7 @@ fun SettingsScreen(back: () -> Unit) {
             }
             SwitchRow("Wake the screen on detection", s.wakeScreen, { v -> vm.update { it.copy(wakeScreen = v) } })
             InfoText("From the lock screen, apps open without a touch when Smart Lock (trusted device or place) keeps the phone unlocked, or with face unlock. With only a PIN, pattern or fingerprint you have to unlock.")
+            InfoText("To enter a PIN by voice, turn on two settings in Voice Access: \"Activate on lock screen\" and, under the screen wake-up listening behaviour, \"always start listening\". Keep \"Wake the screen on detection\" on here: then a wake word turns the screen on, Voice Access starts, you say the words shown on the PIN pad, and the app opens.")
             Text("How apps are opened", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
             RadioRow("Automatic (best available)", s.launchMethod == LaunchMethod.AUTO) { vm.update { it.copy(launchMethod = LaunchMethod.AUTO) } }
             RadioRow("Assistant session", s.launchMethod == LaunchMethod.ASSISTANT) { vm.update { it.copy(launchMethod = LaunchMethod.ASSISTANT) } }
