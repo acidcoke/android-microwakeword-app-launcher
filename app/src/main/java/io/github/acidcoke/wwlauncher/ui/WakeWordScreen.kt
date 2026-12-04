@@ -135,12 +135,12 @@ fun WakeWordScreen(id: String, back: () -> Unit, pickApp: () -> Unit, openFalseP
             }
 
             SectionHeader("Sensitivity")
-            val preset = Sensitivity.of(w.cutoff, manifestCutoff)
+            val preset = Sensitivity.of(w.cutoff, manifestCutoff, w.id)
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
                 Sensitivity.entries.forEachIndexed { i, s ->
                     SegmentedButton(
                         selected = preset == s,
-                        onClick = { vm.update { it.copy(cutoff = s.cutoff(manifestCutoff), windowSize = manifest?.micro?.slidingWindowSize ?: it.windowSize) } },
+                        onClick = { vm.update { it.copy(cutoff = s.cutoff(manifestCutoff, w.id), windowSize = manifest?.micro?.slidingWindowSize ?: it.windowSize) } },
                         shape = SegmentedButtonDefaults.itemShape(i, Sensitivity.entries.size),
                     ) { Text(s.label) }
                 }

@@ -19,16 +19,62 @@ import java.util.UUID
 enum class Sensitivity(val label: String) {
     LOW("Low"), MEDIUM("Medium"), HIGH("High");
 
-    /** Cutoff for this preset, relative to the model's own (MEDIUM = the manifest value). */
-    fun cutoff(manifestCutoff: Float): Float = when (this) {
-        LOW -> manifestCutoff + (1f - manifestCutoff) * 0.5f
-        MEDIUM -> manifestCutoff
-        HIGH -> (manifestCutoff - 0.1f).coerceAtLeast(0.3f)
+    /**
+     * Cutoff for this preset. MEDIUM is the manifest's own cutoff. For the bundled words LOW and HIGH come from
+     * [BUNDLED_PRESETS]; for any other word they are derived from the manifest's cutoff.
+     */
+    fun cutoff(manifestCutoff: Float, wakeWordId: String? = null): Float {
+        bundled(wakeWordId, manifestCutoff)?.let { p ->
+            return when (this) {
+                LOW -> p.low
+                MEDIUM -> manifestCutoff
+                HIGH -> p.high
+            }
+        }
+        return when (this) {
+            LOW -> manifestCutoff + (1f - manifestCutoff) * 0.5f
+            MEDIUM -> manifestCutoff
+            HIGH -> (manifestCutoff - 0.1f).coerceAtLeast(0.3f)
+        }
     }
 
+    /** LOW and HIGH cutoffs of one bundled wake word. */
+    data class Presets(val low: Float, val high: Float)
+
     companion object {
-        fun of(cutoff: Float, manifestCutoff: Float): Sensitivity? =
-            entries.firstOrNull { kotlin.math.abs(it.cutoff(manifestCutoff) - cutoff) < 0.0005f }
+        /**
+         * Per-word presets for the bundled models (plan §4.4). The words are not equally prone to false wakes:
+         * the Voice Incubator measured the detector's own false wakes per hour on speech, music and dinner-party
+         * audio (OHF-Voice/voice-incubator DESIGN.md, "Cutoffs" and "No VAD gate"):
+         * - okay_nabu: 0.14/h at 0.5, 0.04/h at 0.69, none at 0.85. HIGH = 0.69.
+         * - hey_jarvis: 0.8/h at 0.5, 0.2/h at 0.7, none at 0.95. HIGH = 0.85, between the last two.
+         * - hey_mycroft: 5.1/h at 0.5, 2.7/h at 0.7, still 0.9/h at 0.95: the trigger-happy one, so its HIGH
+         *   stays close to the manifest (0.90) rather than 0.1 below it.
+         * Their own defaults (0.4 / 0.5 / 0.7) rely on a second check on the server; this app has none by
+         * default, so MEDIUM stays the manifest's cutoff. To be confirmed on real recordings.
+         */
+        val BUNDLED_PRESETS = mapOf(
+            "okay_nabu" to Presets(low = 0.92f, high = 0.69f),
+            "hey_jarvis" to Presets(low = 0.985f, high = 0.85f),
+            "hey_mycroft" to Presets(low = 0.975f, high = 0.90f),
+        )
+
+        /** The bundled presets, if they still bracket the manifest's cutoff (an updated model may move it). */
+        private fun bundled(wakeWordId: String?, manifestCutoff: Float): Presets? =
+            BUNDLED_PRESETS[wakeWordId]?.takeIf { it.low > manifestCutoff && it.high < manifestCutoff }
+
+        /**
+         * A bundled word's preset chosen before it had its own presets is stored as the generic rule's cutoff.
+         * Returns that preset's per-word cutoff, so the choice is kept; null if nothing needs to change.
+         */
+        fun migrated(cutoff: Float, manifestCutoff: Float, wakeWordId: String): Float? {
+            if (bundled(wakeWordId, manifestCutoff) == null || of(cutoff, manifestCutoff, wakeWordId) != null) return null
+            val old = of(cutoff, manifestCutoff) ?: return null
+            return old.cutoff(manifestCutoff, wakeWordId)
+        }
+
+        fun of(cutoff: Float, manifestCutoff: Float, wakeWordId: String? = null): Sensitivity? =
+            entries.firstOrNull { kotlin.math.abs(it.cutoff(manifestCutoff, wakeWordId) - cutoff) < 0.0005f }
     }
 }
 
@@ -82,6 +128,9 @@ class WakeWordRepository(private val context: Context, private val db: AppDataba
                 dao.upsert(entity)
             } else if (existing.manifestJson != text) {
                 dao.update(existing.copy(manifestJson = text, modelPath = entity.modelPath, modelVersion = manifest.version, phrase = manifest.wakeWord))
+            }
+            if (existing != null) {
+                Sensitivity.migrated(existing.cutoff, manifest.micro.probabilityCutoff, id)?.let { dao.setSensitivity(id, it, existing.windowSize) }
             }
         }
     }

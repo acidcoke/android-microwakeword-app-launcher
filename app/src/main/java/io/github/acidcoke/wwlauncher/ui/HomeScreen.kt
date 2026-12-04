@@ -220,7 +220,7 @@ private fun WakeWordRow(
 ) {
     val word = w.wakeWord
     val manifestCutoff = remember(word.manifestJson) { runCatching { ModelManifest.parse(word.manifestJson).micro.probabilityCutoff }.getOrDefault(word.cutoff) }
-    val sensitivity = Sensitivity.of(word.cutoff, manifestCutoff)?.label ?: "Custom"
+    val sensitivity = Sensitivity.of(word.cutoff, manifestCutoff, word.id)?.label ?: "Custom"
     Column(Modifier.fillMaxWidth().clickable(onClick = onClick).heightIn(min = 64.dp).padding(horizontal = 16.dp, vertical = 8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {

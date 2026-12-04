@@ -84,6 +84,34 @@ class AppLogicTest {
     }
 
     @Test
+    fun bundledWordsHaveTheirOwnPresets() {
+        val dir = File("src/main/assets/wakeword")
+        for ((id, presets) in Sensitivity.BUNDLED_PRESETS) {
+            val manifestCutoff = io.github.acidcoke.wwlauncher.wakeword.ModelManifest.parse(File(dir, "$id.json").readText()).micro.probabilityCutoff
+            // The table must bracket the shipped manifest, or it is silently ignored.
+            assertTrue(id, presets.low > manifestCutoff && presets.high < manifestCutoff)
+            assertEquals(presets.high, Sensitivity.HIGH.cutoff(manifestCutoff, id))
+            assertEquals(manifestCutoff, Sensitivity.MEDIUM.cutoff(manifestCutoff, id))
+            Sensitivity.entries.forEach { assertEquals(it, Sensitivity.of(it.cutoff(manifestCutoff, id), manifestCutoff, id)) }
+        }
+        // hey_mycroft is the trigger-happy one: its HIGH stays closer to the manifest than the generic rule.
+        assertTrue(Sensitivity.HIGH.cutoff(0.95f, "hey_mycroft") > Sensitivity.HIGH.cutoff(0.95f))
+        // A model update that moves the cutoff outside the table falls back to the generic rule.
+        assertEquals(Sensitivity.HIGH.cutoff(0.6f), Sensitivity.HIGH.cutoff(0.6f, "okay_nabu"))
+    }
+
+    @Test
+    fun genericPresetsChosenBeforeAreMovedToTheWordsOwn() {
+        // okay_nabu (0.85) set to High under the generic rule was stored as 0.75.
+        assertEquals(0.69f, Sensitivity.migrated(Sensitivity.HIGH.cutoff(0.85f), 0.85f, "okay_nabu"))
+        assertEquals(0.92f, Sensitivity.migrated(Sensitivity.LOW.cutoff(0.85f), 0.85f, "okay_nabu"))
+        // Already a per-word preset, a custom cutoff, or a word without its own presets: unchanged.
+        assertEquals(null, Sensitivity.migrated(0.69f, 0.85f, "okay_nabu"))
+        assertEquals(null, Sensitivity.migrated(0.8f, 0.85f, "okay_nabu"))
+        assertEquals(null, Sensitivity.migrated(0.8f, 0.9f, "alexa"))
+    }
+
+    @Test
     fun githubBlobLinksBecomeRawLinks() {
         assertEquals(
             "https://raw.githubusercontent.com/esphome/micro-wake-word-models/main/models/v2/hey_jarvis.json",
