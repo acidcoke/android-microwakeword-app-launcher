@@ -64,10 +64,13 @@ import io.github.acidcoke.wwlauncher.data.ModelSource
 import io.github.acidcoke.wwlauncher.data.WakeWordWithBinding
 import io.github.acidcoke.wwlauncher.graph
 import io.github.acidcoke.wwlauncher.listening.ListeningStatus
+import io.github.acidcoke.wwlauncher.listening.ScoreHistory
 import io.github.acidcoke.wwlauncher.models.Sensitivity
 import io.github.acidcoke.wwlauncher.wakeword.ModelManifest
 import io.github.acidcoke.wwlauncher.wakeword.ScoreUpdate
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.runningFold
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -77,6 +80,12 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     val status = graph.listening.status
     val settings = graph.settings.settings.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AppSettings())
     val scores = graph.listening.scores.stateIn(viewModelScope, SharingStarted.WhileSubscribed(1000), emptyMap())
+
+    /** The last few seconds of each word's score, for the live graph (plan §12.4). */
+    val history = graph.listening.scores
+        .runningFold(ScoreHistory() to emptyMap<String, List<ScoreHistory.Point>>()) { (h, _), snapshot -> h to h.add(snapshot) }
+        .map { it.second }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(1000), emptyMap())
 
     fun setEnabled(id: String, enabled: Boolean) = viewModelScope.launch { graph.wakeWords.setEnabled(id, enabled) }
     fun start() = graph.listening.start()
@@ -98,6 +107,7 @@ fun HomeScreen(
     val status by vm.status.collectAsState()
     val settings by vm.settings.collectAsState()
     val scores by vm.scores.collectAsState()
+    val history by vm.history.collectAsState()
     var byApp by rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
     val context = LocalContext.current
     var resumes by remember { mutableIntStateOf(0) }
@@ -160,12 +170,12 @@ fun HomeScreen(
                         }
                     }
                     items(group, key = { "g-" + it.wakeWord.id }) { w ->
-                        WakeWordRow(w, settings, scores[w.wakeWord.id], showApp = false, onToggle = { vm.setEnabled(w.wakeWord.id, it) }, onClick = { openWakeWord(w.wakeWord.id) })
+                        WakeWordRow(w, settings, scores[w.wakeWord.id], history[w.wakeWord.id].orEmpty(), showApp = false, onToggle = { vm.setEnabled(w.wakeWord.id, it) }, onClick = { openWakeWord(w.wakeWord.id) })
                     }
                 }
             } else {
                 items(words, key = { it.wakeWord.id }) { w ->
-                    WakeWordRow(w, settings, scores[w.wakeWord.id], showApp = true, onToggle = { vm.setEnabled(w.wakeWord.id, it) }, onClick = { openWakeWord(w.wakeWord.id) })
+                    WakeWordRow(w, settings, scores[w.wakeWord.id], history[w.wakeWord.id].orEmpty(), showApp = true, onToggle = { vm.setEnabled(w.wakeWord.id, it) }, onClick = { openWakeWord(w.wakeWord.id) })
                 }
             }
         }
@@ -214,6 +224,7 @@ private fun WakeWordRow(
     w: WakeWordWithBinding,
     settings: AppSettings,
     score: ScoreUpdate?,
+    history: List<ScoreHistory.Point>,
     showApp: Boolean,
     onToggle: (Boolean) -> Unit,
     onClick: () -> Unit,
@@ -255,6 +266,8 @@ private fun WakeWordRow(
                 modifier = Modifier.semantics { stateDescription = if (word.enabled) "${word.name} on" else "${word.name} off" },
             )
         }
-        if (settings.showScoreMeter && word.enabled && score != null) ScoreMeter(score.mean, score.cutoff)
+        if (settings.showScoreMeter && word.enabled && score != null) {
+            if (history.size >= 2) ScoreGraph(history) else ScoreMeter(score.mean, score.cutoff)
+        }
     }
 }

@@ -241,4 +241,17 @@ class AppLogicTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun scoreHistoryKeepsTheLastSecondsAndRestartsWithANewRuntime() {
+        val h = io.github.acidcoke.wwlauncher.listening.ScoreHistory(capacity = 3)
+        fun u(frame: Long, mean: Float) = mapOf("okay_nabu" to io.github.acidcoke.wwlauncher.wakeword.ScoreUpdate("okay_nabu", mean, mean, 0.85f, frame))
+        h.add(u(10, 0.1f)); h.add(u(10, 0.1f)) // republished: added once
+        h.add(u(20, 0.9f)); h.add(u(30, 0.2f))
+        var points = h.add(u(40, 0.3f)).getValue("okay_nabu")
+        assertEquals(listOf(20L, 30L, 40L), points.map { it.frameIndex })
+        assertEquals(listOf(true, false, false), points.map { it.aboveCutoff })
+        points = h.add(u(5, 0.0f)).getValue("okay_nabu") // frames count from 0 again
+        assertEquals(listOf(5L), points.map { it.frameIndex })
+    }
 }

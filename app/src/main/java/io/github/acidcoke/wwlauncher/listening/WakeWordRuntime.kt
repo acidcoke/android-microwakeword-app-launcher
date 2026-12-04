@@ -106,7 +106,8 @@ class WakeWordRuntime(
     private val loadedModels = ConcurrentHashMap<String, String>()
     private var duckRequest: AudioFocusRequest? = null
 
-    private val latestScores = ConcurrentHashMap<String, ScoreUpdate>()
+    /** Per wake word, the update with the highest window mean since the last snapshot (audio thread only). */
+    private val intervalPeaks = HashMap<String, ScoreUpdate>()
     private var lastScoreFrame = 0L
     val scores = MutableStateFlow<Map<String, ScoreUpdate>>(emptyMap())
 
@@ -115,7 +116,8 @@ class WakeWordRuntime(
 
     fun start() {
         engine.scoreListener = { u ->
-            latestScores[u.wakeWordId] = u
+            val peak = intervalPeaks[u.wakeWordId]
+            if (peak == null || u.mean >= peak.mean) intervalPeaks[u.wakeWordId] = u
             practice?.onScore(u)
         }
         scope.launch(handling) {
@@ -318,9 +320,11 @@ class WakeWordRuntime(
             detections.trySend(PendingDetection(d, features, endSample, System.currentTimeMillis(), engine.trace(d.wakeWordId)))
         }
         val frame = engine.frameCount
-        if (frame - lastScoreFrame >= SCORE_PUBLISH_FRAMES && scores.subscriptionCount.value > 0) {
+        if (frame - lastScoreFrame >= SCORE_PUBLISH_FRAMES) {
             lastScoreFrame = frame
-            scores.value = HashMap(latestScores)
+            // Each snapshot holds the highest mean since the last one, so the graph keeps short peaks.
+            if (scores.subscriptionCount.value > 0 && intervalPeaks.isNotEmpty()) scores.value = HashMap(intervalPeaks)
+            intervalPeaks.clear()
         }
     }
 

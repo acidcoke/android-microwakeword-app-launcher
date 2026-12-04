@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -105,6 +106,31 @@ fun AppIcon(packageName: String?, activityName: String?, size: Int = 40) {
  * Live score for the meter: shown as text (percent of the cutoff) as well as a bar, so it
  * does not rely on colour alone (plan §12.4).
  */
+@Composable
+fun ScoreGraph(points: List<io.github.acidcoke.wwlauncher.listening.ScoreHistory.Point>) {
+    val last = points.lastOrNull() ?: return
+    val peak = points.maxOf { it.mean }
+    val text = "Score ${(last.mean * 100).toInt()}%, highest in the last few seconds ${(peak * 100).toInt()}% (fires above ${(last.cutoff * 100).toInt()}%)"
+    val line = MaterialTheme.colorScheme.primary
+    val cutoffColor = MaterialTheme.colorScheme.outline
+    val hit = MaterialTheme.colorScheme.error
+    Column(Modifier.fillMaxWidth().semantics { contentDescription = text }) {
+        androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(48.dp).padding(vertical = 4.dp)) {
+            val step = size.width / (io.github.acidcoke.wwlauncher.listening.ScoreHistory.CAPACITY - 1)
+            val x0 = size.width - (points.size - 1) * step
+            fun y(v: Float) = size.height * (1f - v.coerceIn(0f, 1f))
+            drawLine(cutoffColor, androidx.compose.ui.geometry.Offset(0f, y(last.cutoff)), androidx.compose.ui.geometry.Offset(size.width, y(last.cutoff)),
+                strokeWidth = 2f, pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(8f, 8f)))
+            for (i in 1 until points.size) {
+                drawLine(line, androidx.compose.ui.geometry.Offset(x0 + (i - 1) * step, y(points[i - 1].mean)),
+                    androidx.compose.ui.geometry.Offset(x0 + i * step, y(points[i].mean)), strokeWidth = 3f)
+            }
+            points.forEachIndexed { i, p -> if (p.aboveCutoff) drawCircle(hit, radius = 5f, center = androidx.compose.ui.geometry.Offset(x0 + i * step, y(p.mean))) }
+        }
+        Text(text, style = MaterialTheme.typography.labelSmall)
+    }
+}
+
 @Composable
 fun ScoreMeter(mean: Float, cutoff: Float) {
     val fraction = (mean / cutoff).coerceIn(0f, 1f)
