@@ -10,6 +10,7 @@ import android.view.WindowManager
 import android.widget.Toast
 import io.github.acidcoke.wwlauncher.access.WakeAccessibilityService
 import io.github.acidcoke.wwlauncher.graph
+import kotlinx.coroutines.launch
 
 /**
  * Invisible activity that opens the target app (plan §12.2): shown over the lock screen,
@@ -61,6 +62,13 @@ class LaunchTrampolineActivity : Activity() {
             Toast.makeText(this, "${target.label} is not installed", Toast.LENGTH_LONG).show()
         } else {
             runCatching { startActivity(launch) }
+            val locked = getSystemService(KeyguardManager::class.java).isKeyguardLocked
+            if (locked && target.packageName == WakeAccessibilityService.VOICE_ACCESS_PACKAGE) {
+                val app = graph
+                app.scope.launch {
+                    if (app.settings.current().voiceAccessShortcutFallback) WakeAccessibilityService.ensureVoiceAccessListening()
+                }
+            }
         }
         finish()
         @Suppress("DEPRECATION")

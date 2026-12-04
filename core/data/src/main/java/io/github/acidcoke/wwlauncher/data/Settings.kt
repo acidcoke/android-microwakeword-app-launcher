@@ -66,6 +66,11 @@ data class AppSettings(
 
     // Voice Access control (plan §12.5), opt-in
     val voiceAccessStop: Boolean = false,
+    /**
+     * If Voice Access does not start after being opened on the lock screen, trigger the
+     * accessibility shortcut. Only safe when that shortcut is assigned to Voice Access alone.
+     */
+    val voiceAccessShortcutFallback: Boolean = false,
 
     // Debug
     val showScoreMeter: Boolean = false,

@@ -298,6 +298,15 @@ fun SettingsScreen(back: () -> Unit) {
 
             SectionHeader("Voice Access")
             InfoText(if (a11y) "The accessibility service is on." else "Needs this app's accessibility service (Settings → Accessibility).")
+            SwitchRow(
+                "Start Voice Access with the accessibility shortcut",
+                s.voiceAccessShortcutFallback,
+                { v -> vm.update { it.copy(voiceAccessShortcutFallback = v) } },
+                enabled = a11y && Build.VERSION.SDK_INT >= 30,
+                subtitle = "If a wake word opens Voice Access on the lock screen and it does not start listening within 1.5 s, " +
+                    "this presses the accessibility shortcut. Turn on only if that shortcut is assigned to Voice Access alone " +
+                    "(Settings → Accessibility → Voice Access → shortcut), and allow the shortcut on the lock screen.",
+            )
             SwitchRow("Pause Voice Access by saying \"Stop\"", s.voiceAccessStop, { v -> vm.update { it.copy(voiceAccessStop = v) } }, enabled = a11y,
                 subtitle = "While Voice Access listens, \"Stop\" clicks its pause button. Depends on Voice Access's screen layout.")
             ButtonRow { OutlinedButton(onClick = { open(WakeAccessibilityService.settingsIntent()) }) { Text("Accessibility settings") } }

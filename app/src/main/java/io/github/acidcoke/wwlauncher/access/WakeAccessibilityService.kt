@@ -58,7 +58,7 @@ class WakeAccessibilityService : AccessibilityService() {
         windows.filter { w -> w.root?.packageName?.toString() == VOICE_ACCESS_PACKAGE }
     }.getOrDefault(emptyList())
 
-    private fun refreshVoiceAccess() {
+    internal fun refreshVoiceAccess() {
         val active = voiceAccessWindows().any { it.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY }
         if (_voiceAccessActive.value != active) _voiceAccessActive.value = active
     }
@@ -113,6 +113,25 @@ class WakeAccessibilityService : AccessibilityService() {
         }
 
         fun pauseVoiceAccess(): Boolean = instance?.clickVoiceAccessPause() == true
+
+        /**
+         * Voice Access opened from the lock screen does not always start listening (its launcher
+         * activity cannot show over the keyguard). If it is not listening after [delayMs], press
+         * the accessibility shortcut, which the user has assigned to Voice Access. It toggles,
+         * so it is only pressed while Voice Access is not active.
+         */
+        fun ensureVoiceAccessListening(delayMs: Long = 1500): Boolean {
+            val s = instance ?: return false
+            if (android.os.Build.VERSION.SDK_INT < 30) return false
+            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                s.refreshVoiceAccess()
+                if (!_voiceAccessActive.value) {
+                    val ok = s.performGlobalAction(GLOBAL_ACTION_ACCESSIBILITY_SHORTCUT)
+                    Log.i(TAG, "Voice Access not listening: accessibility shortcut pressed ($ok)")
+                }
+            }, delayMs)
+            return true
+        }
 
         fun isEnabled(context: Context): Boolean {
             val enabled = Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: return false
