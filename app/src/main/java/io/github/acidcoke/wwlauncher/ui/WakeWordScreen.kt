@@ -199,8 +199,8 @@ fun WakeWordScreen(id: String, back: () -> Unit, pickApp: () -> Unit, openFalseP
 
             SectionHeader("False positives")
             InfoText(
-                if (fpCount == 0) "No false-positive entry is on for this wake word."
-                else "$fpCount entr${if (fpCount == 1) "y is" else "ies are"} on for this wake word (including global ones).",
+                if (fpCount == 0) "The false-positive list has nothing for this wake word yet."
+                else "$fpCount entr${if (fpCount == 1) "y" else "ies"} in the false-positive list for this wake word (including ones for all wake words).",
             )
             ButtonRow { OutlinedButton(onClick = openFalsePositives) { Text("Manage false positives") } }
 

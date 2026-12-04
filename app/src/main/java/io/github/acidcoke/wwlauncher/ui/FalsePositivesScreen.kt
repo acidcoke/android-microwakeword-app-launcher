@@ -222,7 +222,8 @@ fun FalsePositivesScreen(wakeWordId: String?, back: () -> Unit) {
         Column(Modifier.padding(padding).fillMaxSize()) {
             InfoText(
                 "Sounds and phrases that set off a wake word by mistake. Recorded and imported sounds are compared with every detection " +
-                    "and suppress it when they match. Typed phrases are checked by speech recognition (if turned on in Settings).",
+                    "and suppress it when they match. Typed phrases are checked by speech recognition (if turned on in Settings). " +
+                    "Everything in the list is used; remove an entry to stop using it.",
             )
             ButtonRow {
                 OutlinedButton(onClick = { adding = AddKind.RECORD }) { Text("Record") }
@@ -252,11 +253,12 @@ fun FalsePositivesScreen(wakeWordId: String?, back: () -> Unit) {
                                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
                                     )
                                 }
-                                if (SuggestedPhrases.isSuggested(e.label, e.text)) {
-                                    Text("Suggested: test it with your voice before turning it on, as it can also catch your wake word.", style = MaterialTheme.typography.bodySmall)
+                                if (!e.enabled && SuggestedPhrases.isSuggested(e.label, e.text)) {
+                                    Text("Test it with your voice before adding it: it can also catch your wake word.", style = MaterialTheme.typography.bodySmall)
+                                } else if (!e.enabled) {
+                                    Text("Not used", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                                 }
                             }
-                            Switch(checked = e.enabled, onCheckedChange = { vm.setEnabled(e.id, it) }, modifier = Modifier.semantics { contentDescription = "Use ${e.label}" })
                         }
                         Row {
                             if (e.audioPath != null) {
@@ -264,8 +266,18 @@ fun FalsePositivesScreen(wakeWordId: String?, back: () -> Unit) {
                                 TextButton(onClick = { vm.test(e.id) }) { Text("Test") }
                             }
                             if (e.source == FalsePositiveSource.TYPED) TextButton(onClick = { vm.testTyped(e.text.orEmpty()) }) { Text("Test") }
-                            TextButton(onClick = { renaming = fp }) { Text("Rename") }
-                            TextButton(onClick = { deleting = fp }) { Text("Delete") }
+                            val suggested = SuggestedPhrases.isSuggested(e.label, e.text)
+                            when {
+                                // A suggestion: added to the list, or taken out of it again (back to the suggestions).
+                                suggested && !e.enabled -> TextButton(onClick = { vm.setEnabled(e.id, true) }) { Text("Add") }
+                                suggested -> TextButton(onClick = { vm.setEnabled(e.id, false) }) { Text("Remove") }
+                                else -> {
+                                    // Entries switched off by an earlier version can be used again.
+                                    if (!e.enabled) TextButton(onClick = { vm.setEnabled(e.id, true) }) { Text("Use again") }
+                                    TextButton(onClick = { renaming = fp }) { Text("Rename") }
+                                    TextButton(onClick = { deleting = fp }) { Text("Remove") }
+                                }
+                            }
                         }
                     }
                     HorizontalDivider()
@@ -274,7 +286,7 @@ fun FalsePositivesScreen(wakeWordId: String?, back: () -> Unit) {
                 if (suggestedOff.isNotEmpty()) {
                     item(key = "suggested-header") {
                         TextButton(onClick = { showSuggested = !showSuggested }, modifier = Modifier.padding(horizontal = 8.dp)) {
-                            Text((if (showSuggested) "Hide" else "Show") + " ${suggestedOff.size} suggested phrases (off)")
+                            Text((if (showSuggested) "Hide" else "Show") + " ${suggestedOff.size} suggested phrases to add")
                         }
                     }
                     if (showSuggested) items(suggestedOff, key = { it.first.entry.id }) { (fp, targets) -> entryItem(fp, targets) }
@@ -311,7 +323,7 @@ fun FalsePositivesScreen(wakeWordId: String?, back: () -> Unit) {
         )
     }
     renaming?.let { fp -> TextInputDialog("Rename", fp.entry.label, "Label", onDone = { vm.rename(fp.entry.id, it) }, onDismiss = { renaming = null }) }
-    deleting?.let { fp -> ConfirmDialog("Delete \"${fp.entry.label}\"?", "It will no longer suppress detections.", "Delete", onConfirm = { vm.delete(fp.entry.id) }, onDismiss = { deleting = null }) }
+    deleting?.let { fp -> ConfirmDialog("Remove \"${fp.entry.label}\"?", "It is deleted and will no longer suppress detections.", "Remove", onConfirm = { vm.delete(fp.entry.id) }, onDismiss = { deleting = null }) }
 }
 
 @Composable
