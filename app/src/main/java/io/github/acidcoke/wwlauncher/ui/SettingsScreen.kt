@@ -240,6 +240,10 @@ fun SettingsScreen(back: () -> Unit) {
             SwitchRow("Vibration", s.feedbackVibration, { v -> vm.update { it.copy(feedbackVibration = v) } })
             SwitchRow("Spoken confirmation", s.feedbackSpeech, { v -> vm.update { it.copy(feedbackSpeech = v) } }, subtitle = "\"Opening Spotify\"")
             SwitchRow("Flash (camera light)", s.feedbackFlash, { v -> vm.update { it.copy(feedbackFlash = v) } })
+            SwitchRow(
+                "Vibrate when a detection is rejected", s.feedbackOnRejection, { v -> vm.update { it.copy(feedbackOnRejection = v) } },
+                subtitle = "A short buzz when a false positive was caught. Off: nothing happens until a launch is certain.",
+            )
             SwitchRow("Ignore detections while a screen reader speaks", s.ignoreDuringAccessibilitySpeech, { v -> vm.update { it.copy(ignoreDuringAccessibilitySpeech = v) } })
             SwitchRow("Show live score meter", s.showScoreMeter, { v -> vm.update { it.copy(showScoreMeter = v) } })
 

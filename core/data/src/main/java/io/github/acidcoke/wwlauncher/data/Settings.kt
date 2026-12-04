@@ -41,6 +41,8 @@ data class AppSettings(
     val feedbackVibration: Boolean = true,
     val feedbackSpeech: Boolean = false,
     val feedbackFlash: Boolean = false,
+    /** A short vibration when a detection is rejected (reject set / verification). Off: no feedback before the final verdict. */
+    val feedbackOnRejection: Boolean = false,
     val ignoreDuringAccessibilitySpeech: Boolean = true,
 
     // Conditions (plan §2)

@@ -44,9 +44,13 @@ class Feedback(context: Context) {
         if (s.feedbackFlash) flash(2)
     }
 
-    /** Quiet notice for a detection that was suppressed (reject set / verification). */
+    /**
+     * A detection the reject set or the verifier suppressed. Silent unless the user asked for a
+     * notice (plan §12.4): feedback only follows the final verdict, so a false wake from the TV is
+     * not felt. The Voice Incubator raised its cutoffs because refused wakes still lit the ring.
+     */
     fun rejected(s: AppSettings) {
-        if (s.feedbackVibration) vibrate(longArrayOf(0, 15))
+        if (s.feedbackOnRejection && s.feedbackVibration) vibrate(longArrayOf(0, 15))
     }
 
     /** Listening stopped for a reason the user must know about (plan §12.1): every enabled channel. */
