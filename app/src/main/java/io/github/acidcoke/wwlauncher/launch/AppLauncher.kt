@@ -60,6 +60,7 @@ class AppLauncher(private val context: Context) {
     private val main = Handler(Looper.getMainLooper())
 
     fun launch(target: LaunchTarget, s: AppSettings): LaunchPath {
+        if (target.packageName == WakeAccessibilityService.VOICE_ACCESS_PACKAGE) launchVoiceAccess(target, s)?.let { return it }
         val intent = LaunchTrampolineActivity.intent(context, target, s.wakeScreen)
         if (WakeWordApp.ForegroundTracker.isForeground && tryStart { context.startActivity(intent) }) return LaunchPath.FOREGROUND
 
@@ -74,6 +75,33 @@ class AppLauncher(private val context: Context) {
         }
         context.graph.notifications.launchFallback(target, s.wakeScreen)
         return LaunchPath.NOTIFICATION
+    }
+
+    /**
+     * Voice Access is started directly from the background, without the trampoline: no
+     * lock-screen activity, no screen-on, no unlock request. Voice Access itself handles the
+     * lock screen (this is how the user's Dicio fork does it, and it works there). Returns null
+     * when no background start is allowed, so the normal fallbacks apply.
+     */
+    private fun launchVoiceAccess(target: LaunchTarget, s: AppSettings): LaunchPath? {
+        val intent = context.graph.installedApps.launchIntent(target.packageName, null)?.apply {
+            action = Intent.ACTION_MAIN
+            addCategory(Intent.CATEGORY_LAUNCHER)
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+        } ?: return null
+        val path = when {
+            WakeWordApp.ForegroundTracker.isForeground && tryStart { context.startActivity(intent) } -> LaunchPath.FOREGROUND
+            AssistantService.instance?.let { a -> tryStart { a.startActivity(intent) } } == true -> LaunchPath.ASSISTANT
+            WakeAccessibilityService.startActivity(intent) -> LaunchPath.ACCESSIBILITY
+            Settings.canDrawOverlays(context) -> {
+                startWithOverlay(intent)
+                LaunchPath.OVERLAY
+            }
+            else -> return null
+        }
+        val locked = context.getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked
+        if (locked && s.voiceAccessShortcutFallback) WakeAccessibilityService.ensureVoiceAccessListening()
+        return path
     }
 
     /** "Undo" for a launch: go back to the home screen. */
