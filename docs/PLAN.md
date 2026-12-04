@@ -87,13 +87,25 @@ per-inference probabilities and recent feature frames. Each model's input is
 - After a detection, apply a cooldown (about 2 s: skip 200 chunks) and call `reset()` on the engine, as HA does.
 - Warm up each new engine with about 4 s of seeded low-level noise, as HA does, so the noise filter is primed.
 - `DetectionArbiter`: if several models fire within about 300 ms, keep the one
-  with the highest normalised score.
+  with the highest normalised score. If we ever listen on two mics at once, break ties by how far the
+  wake word stands above the background (90th minus 10th percentile of 20 ms frame levels, in dB), as the
+  Voice Incubator chooses between satellites (`voice_incubator/arbitration.py`).
 
 ### 4.4 Models
 - Use the ESPHome manifest format (`wake_word`, `micro.probability_cutoff`,
   `micro.sliding_window_size`, `micro.feature_step_size`), so the many existing
   models (okay_nabu, hey_jarvis, hey_mycroft, community models) import unchanged.
 - Check each bundled model's licence before shipping it.
+- **Per-word defaults for the bundled models.** The words are not equally prone to false wakes. The Voice Incubator measured
+  false wakes per hour at cutoff 0.2 on 12 h of speech and music: okay_nabu 0.25, hey_jarvis 2.6, hey_mycroft 16.7
+  (at 0.5: hey_jarvis 0.8, hey_mycroft 5.1). The Low / Medium / High presets (§12.4) are therefore set per word from
+  these figures, not shared. Their own defaults are 0.4, 0.5 and 0.7, chosen with a second check behind them, so ours
+  (without one by default) sit somewhat higher. Confirm on our golden set.
+- **Near-miss phrases shipped with them:** the Voice Incubator's `wake.yaml` (Apache-2.0) lists measured near-miss phrases for
+  each bundled word (okay_nabu: "okay now", "okay about", "okay bamboo", …; hey_jarvis: 38, such as "hey travis", "hey janice",
+  "hey chavez"; hey_mycroft: "hey microsoft", "hey microphone", …) plus pronunciations ("mycroft" said three ways). They
+  pre-fill the typed false-positive list of each bundled word (§7.4), switched off until verification is turned on.
+  Attribute them in THIRD_PARTY.md.
 
 ## 5. Android platform constraints
 
@@ -227,6 +239,12 @@ False-positive recordings are training data, so they are **kept** and not auto-d
 - Privacy: first-run consent ("recordings of false triggers are stored on this device to improve the model"),
   a "delete all recordings" button, and recordings never leave the device except through the user's own export.
 
+**Recorded takes of the wake phrase** from practice mode (§12.4) go into `positives/` too, by person. A model trained on
+several people's takes hears all of them: in micro-wake-word's and the Voice Incubator's measurements, about 25 takes each from
+four people matched or beat the shipped okay_nabu, while many takes from one person helped almost only that person. So the export
+suggests "a few from everyone, not many from one", and the in-app links (§13.1) point to micro-wake-word's
+`POOLING_AND_PERSONALIZATION.md` recipe (max-pooled head), which they measured as best. Its `MaxPool2D` is in our op list.
+
 Also store **true positives** (detections that were not undone). They keep the DTW
 threshold from suppressing the user's own voice. Calibrate it so that no stored true positive
 would have been rejected.
@@ -273,7 +291,7 @@ choose between those phrases and `[unk]`. That makes it fast and accurate for th
 
 **Flow on each detection:**
 1. Take the ring-buffer audio around the peak: about 2.5 s before (configurable, long enough for the phrase) and 0.3 s after.
-2. Grammar = this wake word's enabled typed phrases + global typed phrases + the wake word's own phrase (when its words are in the
+2. Grammar = this wake word's enabled typed phrases (for bundled words, pre-filled from §4.4) + global typed phrases + the wake word's own phrase (when its words are in the
    model's vocabulary, see below) + `"[unk]"`.
 3. Run Vosk on that audio (with `setWords(true)` for word confidences).
 4. Decide:
@@ -420,6 +438,10 @@ Settings such as global conditions and onboarding state go in DataStore.
 
 - **Golden-audio tests:** a WAV corpus (positive, negative, noisy) is replayed through the full
   pipeline on the JVM or an emulator, and detections are asserted with frame accuracy.
+- **Bit-exact reference test:** compare the **per-frame probabilities** (not only detect / no-detect) with the Python
+  reference (`pymicro-wakeword`) on the golden WAVs and on a few thousand frames of random features, as the Voice Incubator's
+  `scripts/check_mixednet.py` does. It found catalog models that differ by rounding, and it catches drift in the frontend or
+  quantisation before it shows up as lost detections. Include one model trained with a max-pooled head (§7.3).
 - **Binding tests:** wake word id → launch intent, including an uninstalled app, a missing binding,
   two wake words bound to the same app, and the same-app double fire launching only once.
 - *(Later)* **Matcher unit tests:** a table of utterances mapped to the intent and slot each should produce.
@@ -486,12 +508,18 @@ as an ordinary app × Android 12, 14, 15, 16) that records whether each side get
 ### 12.4 Feedback and UI
 - Feedback channels are configurable on their own: a sound, vibration, a spoken confirmation
   ("Opening Spotify") via TextToSpeech, and a visual flash.
+- **Feedback only after the final verdict.** No sound, vibration or ducking until the reject set (§7) and, if on, the Kaldi
+  check (§7.4) have accepted the detection. In the Voice Incubator every first-stage firing lights the ring and ducks the music
+  until it is refused, which is why they raised their cutoffs although the second check caught every false wake.
 - Ignore detections while accessibility speech is playing (`USAGE_ASSISTANCE_ACCESSIBILITY` in
   `AudioManager.getActivePlaybackConfigurations()`), so TalkBack reading "okay nabu" aloud doesn't open an app.
 - TalkBack labels on every control, touch targets of at least 48 dp, font scaling, and the score meter shown as text, not only colour.
-- Sensitivity uses Low / Medium / High presets, with the raw slider under "Advanced".
+- Sensitivity uses Low / Medium / High presets, set per wake word (§4.4), with the raw slider under "Advanced".
 - **Practice mode:** "say your wake word 10 times" shows the detection rate and suggests a preset. This helps
-  users with atypical speech.
+  users with atypical speech. Each try is kept as a **take** for training (§7.3): speech cut out by the VAD, 0.4–2.5 s long,
+  tagged with the person's name and whether the current model heard it. Other household members can record their own.
+- **Live score graph:** the score meter shows the last few seconds of each model's probability as a line against its cutoff,
+  with a mark at each detection (like the Voice Incubator's "Listen live"), so users can see how close their voice and the TV come.
 
 ### 12.5 Voice Access control (optional, opt-in)
 Two hands-free actions:
@@ -534,11 +562,21 @@ Users can install their own microWakeWord models next to the bundled ones.
 ### 13.2 Validation before installing
 1. Parse the manifest: `type == "micro"`, plus `wake_word`, `model`, `micro.probability_cutoff`,
    `micro.sliding_window_size`, and `micro.feature_step_size` (default 10 ms if absent, for v1 manifests).
-2. Check the size limit (for example 1 MB) and that the file is a valid flatbuffer (the engine already verifies it).
+2. Check the manifest's values:
+   - `feature_step_size` must match our frontend (10 ms); otherwise reject with a reason.
+   - A cutoff of 1.0 is stored as 0.99, since it would fire only when every frame scores 255 (the Voice Incubator found a
+     model that heard nothing at 1.0 and all of its test clips at 0.99). Catalog cutoffs range from 0.02 to 1.0, so show the
+     manifest's value as a starting point, not as a tested default.
+   - The id may not equal "stop" or a bundled word's id.
+   - If both a `.json` and an `.esphome.json` manifest are in one zip (Tater's catalog ships both), use one.
+   - Check the size limit (for example 1 MB) and that the file is a valid flatbuffer (the engine already verifies it).
 3. **Trial load in the native engine:** input `[1, stride, 40]` int8, output `[1,1]` uint8, every op present in
    the resolver, and the model fits the tensor arena. `nativeCreate` returning 0 means rejected, with a readable reason.
    For that, extend the JNI to return an error code instead of only 0.
 4. Run the model on 2 s of noise: it must not detect anything (sanity check).
+   Then say its own phrase (`wake_word`) with Android `TextToSpeech` in a few voices and run that through the model at its
+   cutoff ("hears its own phrase: 4 of 6"). This only **warns**, never rejects: in the Voice Incubator's tests some TTS voices
+   (Piper) never reached the cutoff even for good models.
 5. Only then copy it into `filesDir/wakewords/<uuid>/` and add a `WakeWord` row.
 
 ### 13.3 Management
@@ -564,6 +602,9 @@ Users can install their own microWakeWord models next to the bundled ones.
   So show a warning in the UI and test it. BLE Audio and USB mics don't have this problem.
 - Store the chosen device by type + product name (IDs change between connections).
 - Each saved recording stores which mic it came from (§7.3), so models can be improved per mic.
+- **Fixed input gain per mic**, no AGC (§14.2). Measured once (from practice-mode takes) and stored with the mic. In the
+  Voice Incubator a fixed gain on the echo-cancelled channel beat the auto-gain channel (18/20 against 11/20 detections),
+  and a single fixed scalar took one quiet channel from 31% to 74%. Useful for quiet Bluetooth and USB mics.
 
 ### 14.2 Echo cancellation (staying audible while media plays)
 **What it does:** acoustic echo cancellation (AEC) uses the audio the phone itself is playing as a
