@@ -1,6 +1,8 @@
 package io.github.acidcoke.wwlauncher
 
 import io.github.acidcoke.wwlauncher.data.BindingEntity
+import io.github.acidcoke.wwlauncher.launch.LaunchPath
+import io.github.acidcoke.wwlauncher.ui.Readiness
 import io.github.acidcoke.wwlauncher.listening.ConditionMonitor
 import io.github.acidcoke.wwlauncher.listening.LaunchDecider
 import io.github.acidcoke.wwlauncher.listening.LaunchDecision
@@ -52,6 +54,15 @@ class AppLogicTest {
         assertTrue(decider.decide(maps, launchable, 1_300) is LaunchDecision.Launch)
         // Later, the same app opens again.
         assertTrue(decider.decide(spotify2, launchable, 3_500) is LaunchDecision.Launch)
+    }
+
+    @Test
+    fun launchPathPrefersAssistantThenAccessibilityThenOverlay() {
+        val p = Readiness.Companion
+        assertEquals(LaunchPath.ASSISTANT, p.bestPath(assistant = true, accessibility = true, overlay = true))
+        assertEquals(LaunchPath.ACCESSIBILITY, p.bestPath(assistant = false, accessibility = true, overlay = true))
+        assertEquals(LaunchPath.OVERLAY, p.bestPath(assistant = false, accessibility = false, overlay = true))
+        assertEquals(LaunchPath.NOTIFICATION, p.bestPath(assistant = false, accessibility = false, overlay = false))
     }
 
     @Test

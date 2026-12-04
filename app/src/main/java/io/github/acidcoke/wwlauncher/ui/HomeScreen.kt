@@ -59,7 +59,6 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
-import io.github.acidcoke.wwlauncher.assistant.AssistantService
 import io.github.acidcoke.wwlauncher.data.AppSettings
 import io.github.acidcoke.wwlauncher.data.ModelSource
 import io.github.acidcoke.wwlauncher.data.WakeWordWithBinding
@@ -107,7 +106,7 @@ fun HomeScreen(
         vm.refreshBindings()
         onPauseOrDispose { }
     }
-    val isAssistant = remember(resumes) { AssistantService.isDefaultAssistant(context) }
+    val readiness = remember(resumes) { Readiness.check(context) }
     val hasMic = remember(resumes) {
         ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
     }
@@ -138,22 +137,8 @@ fun HomeScreen(
                     onStop = { vm.stop() },
                 )
             }
-            if (!isAssistant) {
-                item {
-                    Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
-                        Column(Modifier.padding(16.dp)) {
-                            Text("Hands-free after a restart", style = MaterialTheme.typography.titleSmall)
-                            Text(
-                                "Make this app your default digital assistant so listening comes back by itself after a reboot " +
-                                    "and apps open reliably from the lock screen.",
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
-                            OutlinedButton(onClick = { context.startActivity(AssistantService.roleSettingsIntent()) }, modifier = Modifier.padding(top = 8.dp)) {
-                                Text("Open assistant settings")
-                            }
-                        }
-                    }
-                }
+            if (!readiness.allGood) {
+                item { ReadinessCard(readiness) }
             }
             item {
                 Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp), verticalAlignment = Alignment.CenterVertically) {

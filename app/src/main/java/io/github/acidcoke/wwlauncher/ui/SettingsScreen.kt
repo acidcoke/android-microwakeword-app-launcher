@@ -180,6 +180,7 @@ fun SettingsScreen(back: () -> Unit) {
         )
     }) { padding ->
         Column(Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState())) {
+            ReadinessCard(remember(resumes) { Readiness.check(context) })
             SectionHeader("Hands-free and lock screen")
             InfoText(if (isAssistant) "This app is the default assistant: listening resumes by itself after a restart." else "Not the default assistant: after a restart you will be asked to tap to resume.")
             ButtonRow {
