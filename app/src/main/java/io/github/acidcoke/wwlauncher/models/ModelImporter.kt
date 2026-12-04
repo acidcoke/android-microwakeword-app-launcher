@@ -53,8 +53,12 @@ class ModelImporter(private val context: Context) {
 
     /** Downloads a manifest and resolves its `model` against the manifest's directory, as ESPHome does. */
     suspend fun fromUrl(url: String): ModelPackage = withContext(Dispatchers.IO) {
-        val manifestUrl = normalizeUrl(url.trim())
-        val manifestText = fetch(manifestUrl, MAX_MANIFEST_BYTES).decodeToString()
+        val manifestUrl = normalizeUrl(url)
+        val manifestBytes = fetch(manifestUrl, MAX_MANIFEST_BYTES)
+        if (!looksLikeJson(manifestBytes)) {
+            throw IOException("That link opens a web page, not a manifest. Link to the wake word's .json file.")
+        }
+        val manifestText = manifestBytes.decodeToString()
         val manifest = ModelManifest.parse(manifestText)
         val modelUrl = URI(manifestUrl).resolve(manifest.model).toString()
         ModelPackage(manifestText, fetch(modelUrl, ModelValidator.MAX_MODEL_BYTES + 1))
@@ -90,10 +94,21 @@ class ModelImporter(private val context: Context) {
         private const val MAX_ZIP_BYTES = 4 * 1024 * 1024
 
         /** GitHub page links ("/blob/") point at HTML: use the raw file instead. */
-        fun normalizeUrl(url: String): String {
-            val m = Regex("^https://github\\.com/([^/]+)/([^/]+)/blob/(.+)$").find(url) ?: return url
-            val (owner, repo, rest) = m.destructured
-            return "https://raw.githubusercontent.com/$owner/$repo/$rest"
+        /**
+         * Tidies a typed or pasted link: trims it, adds a missing https://, turns GitHub page
+         * links ("/blob/", "/raw/") into raw file links and a .tflite link into its .json.
+         */
+        fun normalizeUrl(input: String): String {
+            var url = input.trim()
+            if (!Regex("^[a-zA-Z][a-zA-Z0-9+.-]*://").containsMatchIn(url)) url = "https://$url"
+            url = url.replaceFirst(Regex("^https://", RegexOption.IGNORE_CASE), "https://")
+            url = url.substringBefore('#').removeSuffix("?raw=true")
+            Regex("^https://(?:www\\.)?github\\.com/([^/]+)/([^/]+)/(?:blob|raw)/(.+)$").find(url)?.let { m ->
+                val (owner, repo, rest) = m.destructured
+                url = "https://raw.githubusercontent.com/$owner/$repo/$rest"
+            }
+            if (url.endsWith(".tflite", ignoreCase = true)) url = url.dropLast(".tflite".length) + ".json"
+            return url
         }
 
     /** Finds a manifest and the model it names in a zip. */

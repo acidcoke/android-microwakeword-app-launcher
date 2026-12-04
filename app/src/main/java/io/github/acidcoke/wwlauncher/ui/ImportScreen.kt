@@ -131,7 +131,7 @@ fun ImportScreen(sharedUri: Uri?, onShareHandled: () -> Unit, back: () -> Unit, 
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
-            OutlinedButton(onClick = { vm.fromUrl(url) }, enabled = !vm.busy && url.startsWith("https://")) { Text("Download") }
+            OutlinedButton(onClick = { vm.fromUrl(url) }, enabled = !vm.busy && url.isNotBlank()) { Text("Download") }
             if (vm.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             vm.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             Text("Where to get models", style = MaterialTheme.typography.titleMedium)

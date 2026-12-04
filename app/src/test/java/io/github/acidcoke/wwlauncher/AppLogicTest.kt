@@ -120,6 +120,11 @@ class AppLogicTest {
             ModelImporter.normalizeUrl("https://github.com/esphome/micro-wake-word-models/blob/main/models/v2/hey_jarvis.json"),
         )
         assertEquals("https://example.org/a.json", ModelImporter.normalizeUrl("https://example.org/a.json"))
+        val raw = "https://raw.githubusercontent.com/esphome/micro-wake-word-models/main/models/v2/okay_nabu.json"
+        assertEquals(raw, ModelImporter.normalizeUrl("  github.com/esphome/micro-wake-word-models/blob/main/models/v2/okay_nabu.json "))
+        assertEquals(raw, ModelImporter.normalizeUrl("Https://github.com/esphome/micro-wake-word-models/raw/main/models/v2/okay_nabu.json"))
+        assertEquals(raw, ModelImporter.normalizeUrl("https://github.com/esphome/micro-wake-word-models/blob/main/models/v2/okay_nabu.tflite?raw=true"))
+        assertEquals("http://example.org/a.json", ModelImporter.normalizeUrl("http://example.org/a.json"))
     }
 
     @Test
