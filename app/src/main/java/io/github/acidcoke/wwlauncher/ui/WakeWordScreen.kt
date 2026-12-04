@@ -18,6 +18,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -55,6 +56,7 @@ import io.github.acidcoke.wwlauncher.graph
 import io.github.acidcoke.wwlauncher.launch.ShortcutActivity
 import io.github.acidcoke.wwlauncher.listening.PracticeSession
 import io.github.acidcoke.wwlauncher.models.Sensitivity
+import io.github.acidcoke.wwlauncher.models.TtsSelfTest
 import io.github.acidcoke.wwlauncher.wakeword.ModelManifest
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.map
@@ -74,6 +76,18 @@ class WakeWordViewModel(app: Application, val id: String) : AndroidViewModel(app
     }
 
     fun rename(name: String) = viewModelScope.launch { graph.wakeWords.rename(id, name) }
+
+    /** Result of the synthetic-speech check (plan §13.2): null before it ran; "" while it runs. */
+    var selfTest by mutableStateOf<String?>(null)
+        private set
+
+    fun runSelfTest() = viewModelScope.launch {
+        val w = graph.wakeWords.get(id) ?: return@launch
+        selfTest = ""
+        selfTest = runCatching { TtsSelfTest(getApplication(), graph.wakeWords).run(w).message() }
+            .getOrElse { if (it is kotlinx.coroutines.CancellationException) throw it else "The check failed: ${it.message}" }
+    }
+
     fun unbind() = viewModelScope.launch { graph.wakeWords.unbind(id) }
     fun delete(done: () -> Unit) = viewModelScope.launch { graph.wakeWords.delete(id); done() }
 }
@@ -164,6 +178,15 @@ fun WakeWordScreen(id: String, back: () -> Unit, pickApp: () -> Unit, openFalseP
                     }
                 }
             }
+
+            SectionHeader("Synthetic speech check")
+            InfoText("Says \"${w.phrase}\" with this phone's text-to-speech voices and counts how often the model hears it.")
+            when (val r = vm.selfTest) {
+                "" -> LinearProgressIndicator(Modifier.fillMaxWidth().padding(16.dp))
+                null -> {}
+                else -> InfoText(r)
+            }
+            ButtonRow { OutlinedButton(enabled = vm.selfTest != "", onClick = { vm.runSelfTest() }) { Text("Check with synthetic speech") } }
 
             SectionHeader("False positives")
             InfoText("$fpCount entries apply to this wake word (including global ones).")

@@ -193,4 +193,11 @@ class AppLogicTest {
         assertFalse(("okay_nabu" to "okay natalie") in missing)
         assertEquals(all.BY_WAKE_WORD.getValue("okay_nabu").size - 1, missing.size)
     }
+
+    @Test
+    fun selfTestOnlyWarns() {
+        assertTrue(io.github.acidcoke.wwlauncher.models.SelfTestResult(6, 6, "en").message().startsWith("It heard its own phrase in all 6"))
+        assertTrue(io.github.acidcoke.wwlauncher.models.SelfTestResult(4, 6, "en").message().contains("4 of 6"))
+        assertTrue(io.github.acidcoke.wwlauncher.models.SelfTestResult(0, 0, "de").message().contains("No text-to-speech voice for \"de\""))
+    }
 }
