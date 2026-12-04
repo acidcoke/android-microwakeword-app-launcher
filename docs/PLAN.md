@@ -300,6 +300,92 @@ tied to one language.
 **Reuse later:** the same Vosk + grammar stage is the speech-to-text engine for command mode (§6.2). Template sentences
 expand into a Kaldi grammar, so the original "classical intent matching" idea builds on this work.
 
+### 7.5 How the Voice Incubator handles false positives and negatives
+Reference: the four [OHF-Voice](https://github.com/OHF-Voice) repositories `voice-incubator` (design and server),
+`integration-voice-incubator` (user guide), `firmware-voice-incubator` and `app-voice-incubator`, at their commits of
+25 Nov–3 Dec 2026. The figures below are theirs (mostly from `voice-incubator/DESIGN.md`), not measured here.
+
+**Design rule: the first stage is generous, the second strict.** The 46 kB microWakeWord model on the satellite only
+decides whether to open a call. A much heavier check on the server then removes false positives. Tuning the first stage
+for precision does the second stage's job and loses recall the second stage can never get back.
+
+| Stage | Where | Job |
+|---|---|---|
+| 1. microWakeWord, low cutoff | satellite | avoid false negatives |
+| 2. Kaldi verifier on the 1.5 s before the detection | server | remove false positives |
+| 2b. "Second opinion" from the speech recognition model | server | recover real wake words that stage 2 refused |
+| 3. After the call starts | server | make a remaining false wake harmless |
+
+**Stage 1: the detector.**
+- Cutoffs are 0.4 for okay_nabu, 0.5 for hey_jarvis and 0.7 for hey_mycroft, not the stock 0.85 ("assumes a voice
+  at the device"). At about 0.2 a child's detections nearly doubled (27.6% → 42.8%), and the verifier still accepted
+  90–93% of the extra ones, so they were real wake words.
+- At 0.2 the detector fired up to about 5 times an hour on TV, speech and music. The verifier refused all of them
+  (22 of 22 over 88 channel-hours). Each refused firing still lights the ring and ducks the music, which is why the
+  cutoffs went back up to 0.4–0.7.
+- The **VAD gate was removed**: it lost about 2% of wake words and stopped no false accepts (TV test and 91 h of
+  dinner-party recordings).
+
+**Stage 2: the Kaldi verifier** (`wyoming_wake_kaldi/`). Three tests, each with its own threshold:
+- `prefix`: does the start of the phrase fit better than ordinary speech (`theta_prefix`)?
+- `last`: does the last word fit (`theta_last`)?
+- `confusable`: does a similar phrase ("okay **now**", "okay natalie") beat the wake word by more than `theta_competitor`?
+
+Whole-phrase matching alone is not enough: a near miss that differs only in the last word scores well on the rest of
+the phrase. A refused wake word ends the call before the command is decoded, and its audio is saved as
+`rejected-*.wav` for diagnosis.
+
+**Stage 2b: the second opinion** (`wake_ratio.py`). The verifier refused about two-thirds of one child's real wake
+words. So a refusal on `prefix` or `last` (never on `confusable`) can be overturned when the speech recognition model,
+already loaded for commands, scores "the wake phrase" close enough to "ordinary speech" (threshold 1.3, per word). An
+overturn is blocked if one of 37 listed near misses (`RATIO_RIVALS`) beats the wake phrase. Result: 88–93% of every
+speaker's detections reach the command, and the spread across speakers went from 48 points to 4.
+
+**Stage 3: after the call starts.** No speech within 8 s ends the call. No words at all ends it silently ("most
+likely a false wake") instead of saying "Sorry, I didn't understand". When several satellites hear the same wake word,
+only the one that heard it best answers.
+
+**Other measures against false negatives:**
+- **Tail retry:** the audio ends at the detection, so a fast detector can cut off the last sound of the phrase. Only
+  when the verifier's split point lands on the edge is the window extended by 0.3 s and decoded again. Cut-off phrases
+  fell from 68.8% to 0.3% of one speaker's detections, with no one worse off.
+- **Verify on the echo-cancelled audio:** the gain-controlled channel sometimes drops about 35 dB, and then near misses
+  get through.
+- **Train with the household's voices:** recordings of the wake phrase from several people (about 25 each) matched the
+  shipped model. One person's recordings helped almost only that person: "collect a few from everyone, not many from one".
+
+**Other measures against false positives:**
+- **Prune confusables the detector never fires on.** "okay no" peaked at 0.08, below the cutoff, so it could only
+  refuse real wake words; removing it gave one speaker 8 points. "okay now" peaked at 0.59 and stays.
+- **Per-word tuning in the UI:** cutoff, confusables (typed phrases, "a phrase people say near the satellite that wakes
+  it by mistake"), pronunciations suggested by espeak-ng, the verifier's thresholds and the second opinion's threshold.
+  There is **no "Not me" button and no list of recorded clips**: the user-maintained false-positive list is typed phrases only.
+- **The household's own audio as training negatives,** heavily weighted (sampling 15, penalty 100). 36 h of it raised
+  recall under loud music from 30% to 41% at one false wake an hour. It seems to be added by hand; no collection code was found.
+- Custom wake words are **not verified** until confusables are added; a word trained in the app starts at cutoff 0.8.
+
+**Observability:** each session shows the detector's score against its cutoff and the verifier's verdict with its reason;
+"Listen live" shows every model's probability in real time; kept sessions can be replayed as a dry run. Developer
+scripts measure false wakes per hour on audio without the wake word (`false_accepts.py`, `ambient_false_accepts.py`),
+run the whole chain over labelled recordings (`bench_wake_words.py`, `bench_corpus.py`) and sweep the second opinion's
+threshold (`calibrate_wake_ratio.py`). Wrong labels matter: correcting prompts the speaker didn't actually say moved
+one child's score by 11 points.
+
+**What this means for this app.** Our approach stays different on purpose: recorded and flagged clips (§7.2), not only
+typed phrases. Points to adopt:
+1. **Kaldi check (§7.4): weigh the last word separately.** A Vosk grammar match over the whole phrase lets a near miss
+   such as "okay *now*" through. Decide on the last word's evidence as well, as their `last` and `confusable` tests do.
+2. **Prune list entries the detector never fires on.** The test button (§7.2) already shows the peak score; an entry
+   below the cutoff can only block real wake words, so mark it "has no effect at this sensitivity".
+3. **Recover refusals, not only make them.** If the DTW reject set (§7, step 3) or the Kaldi check rejects a
+   detection, a cheap second opinion may overturn it, but never a rejection by a close match to a flagged near miss.
+   This keeps recall up for children and quiet speakers.
+4. **No VAD gate**, and keep feeding warm-up noise at start (`MIN_SLICES_BEFORE_DETECTION` otherwise drops wake words
+   said in the first 3 s).
+5. **Show why a detection was rejected** in the history (which layer, score against threshold), as their Sessions page does.
+6. **Export (§7.3) fits their training recipe:** the household's own audio as heavily weighted negatives is the change
+   they measured as most useful, so our exported false-positive WAVs are the right input for offline retraining.
+
 ## 8. Data model (Room)
 
 ```
