@@ -146,7 +146,12 @@ class VerificationManager(
                 _downloadResult.value = "Speech model installed."
             } catch (e: Exception) {
                 Log.w(TAG, "speech model download failed", e)
-                _downloadResult.value = "Download failed: ${e.message ?: e.javaClass.simpleName}"
+                _downloadResult.value = if (e is java.net.UnknownHostException) {
+                    "Download failed: could not reach ${java.net.URI(model.url).host}. Check the connection, DNS filter or VPN, " +
+                        "or download ${model.url} in the browser and use \"Import zip\"."
+                } else {
+                    "Download failed: ${e.message ?: e.javaClass.simpleName}"
+                }
             } finally {
                 _downloadProgress.value = null
             }

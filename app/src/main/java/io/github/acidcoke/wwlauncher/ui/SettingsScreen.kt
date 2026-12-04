@@ -89,7 +89,13 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
         remoteModels = try {
             graph.verification.store.available()
         } catch (e: Exception) {
-            message = "Could not load the model list: ${e.message}"
+            message = if (e is java.net.UnknownHostException) {
+                "Could not reach alphacephei.com. Check that the phone is online and that no DNS filter, VPN or ad blocker " +
+                    "blocks it, and that this app may use the network. You can also download the model zip in the browser " +
+                    "and install it with \"Import zip\"."
+            } else {
+                "Could not load the model list: ${e.message}"
+            }
             emptyList()
         }
     }
