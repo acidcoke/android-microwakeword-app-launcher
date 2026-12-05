@@ -5,11 +5,29 @@ import android.app.Application
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import android.content.ClipData
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.draganddrop.dragAndDropSource
-import androidx.compose.foundation.draganddrop.dragAndDropTarget
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.filled.DragHandle
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LocalPinnableContainer
+import androidx.compose.ui.layout.PinnableContainer
+import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.zIndex
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -53,10 +71,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draganddrop.DragAndDropEvent
-import androidx.compose.ui.draganddrop.DragAndDropTarget
-import androidx.compose.ui.draganddrop.DragAndDropTransferData
-import androidx.compose.ui.draganddrop.toAndroidDragEvent
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalContext
@@ -129,8 +143,25 @@ fun HomeScreen(
     val scores by vm.scores.collectAsState()
     val history by vm.history.collectAsState()
     var byApp by rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
-    /** The app group a dragged wake word is over ("" for "No app chosen"), to highlight it. */
-    var hoveredGroup by remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
+    val listState = rememberLazyListState()
+    val drag = remember { HandleDrag() }
+    var listTop by remember { mutableFloatStateOf(0f) }
+    val edge = with(LocalDensity.current) { 64.dp.toPx() }
+    // Scrolls the list while a dragged wake word is held near its top or bottom edge.
+    LaunchedEffect(drag.id) {
+        if (drag.id == null) return@LaunchedEffect
+        while (true) {
+            val y = drag.pointerY
+            val h = listState.layoutInfo.viewportSize.height
+            val speed = when {
+                y < edge -> -(edge - y) / edge * 24f
+                y > h - edge -> (y - (h - edge)) / edge * 24f
+                else -> 0f
+            }
+            if (speed != 0f) drag.scrolled += listState.scrollBy(speed)
+            withFrameNanos { }
+        }
+    }
     val context = LocalContext.current
     var resumes by remember { mutableIntStateOf(0) }
     LifecycleResumeEffect(Unit) {
@@ -159,7 +190,32 @@ fun HomeScreen(
             ExtendedFloatingActionButton(onClick = openImport, icon = { Icon(Icons.Default.Add, contentDescription = null) }, text = { Text("Add wake word") })
         },
     ) { padding ->
-        LazyColumn(contentPadding = PaddingValues(bottom = 96.dp), modifier = Modifier.padding(padding).fillMaxSize()) {
+        // "By app" groups: the app each group stands for (null binding: "No app chosen"), keyed like the list items.
+        val groups = words.groupBy { it.binding?.let { b -> b.packageName to b.label } }.entries.sortedBy { it.key?.second ?: "\uffff" }
+        val groupOfItem = buildMap {
+            for ((app, group) in groups) {
+                val g = app?.first ?: ""
+                put("group-$g", g)
+                group.forEach { put("g-" + it.wakeWord.id, g) }
+            }
+        }
+        val groupTarget = groups.associate { (app, group) -> (app?.first ?: "") to group.first().binding }
+        val groupOfWord = groups.flatMap { (app, group) -> group.map { it.wakeWord.id to (app?.first ?: "") } }.toMap()
+        // The group under the finger while a wake word is dragged by its handle.
+        val hoveredGroup = if (drag.id == null) null else {
+            val y = drag.pointerY
+            listState.layoutInfo.visibleItemsInfo.firstOrNull { y >= it.offset && y < it.offset + it.size }?.let { groupOfItem[it.key] }
+        }
+        val moveTo: (String, String) -> Unit = { id, group ->
+            if (groupOfWord[id] != group && group in groupTarget) vm.moveToApp(id, groupTarget[group])
+        }
+        val dropColor = MaterialTheme.colorScheme.primaryContainer
+        val draggedColor = MaterialTheme.colorScheme.surfaceContainerHigh
+        LazyColumn(
+            state = listState,
+            contentPadding = PaddingValues(bottom = 96.dp),
+            modifier = Modifier.padding(padding).fillMaxSize().onGloballyPositioned { listTop = it.positionInRoot().y },
+        ) {
             item {
                 StatusCard(
                     status = status,
@@ -182,35 +238,46 @@ fun HomeScreen(
                 }
             }
             if (byApp) {
-                val groups = words.groupBy { it.binding?.let { b -> b.packageName to b.label } }
                 if (groups.size > 1) {
-                    item(key = "drag-hint") { InfoText("Long-press a wake word and drag it onto another app to move it there.") }
+                    item(key = "drag-hint") { InfoText("Drag a wake word by its handle onto another app to move it there.") }
                 }
-                for ((app, group) in groups.entries.sortedBy { it.key?.second ?: "￿" }) {
+                for ((app, group) in groups) {
                     val groupKey = app?.first ?: ""
-                    // The app the group stands for (null: "No app chosen"); dropping a wake word here binds it to that app.
-                    val target = group.firstOrNull()?.binding
-                    val dropOn: (String) -> Unit = { id ->
-                        val from = words.firstOrNull { it.wakeWord.id == id }?.binding
-                        if (from?.packageName != target?.packageName || from?.label != target?.label) vm.moveToApp(id, target)
-                    }
+                    val target = group.first().binding
+                    val highlight = if (hoveredGroup == groupKey && groupOfWord[drag.id] != groupKey) {
+                        Modifier.background(dropColor)
+                    } else Modifier
                     item(key = "group-$groupKey") {
-                        Row(
-                            Modifier.fillMaxWidth().appDropTarget(groupKey, hoveredGroup, { hoveredGroup = it }, dropOn)
-                                .padding(horizontal = 16.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
+                        Row(Modifier.fillMaxWidth().then(highlight).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                             AppIcon(app?.first, target?.activityName, 32)
                             Spacer(Modifier.width(12.dp))
                             Text(app?.second ?: "No app chosen", style = MaterialTheme.typography.titleSmall)
                         }
                     }
                     items(group, key = { "g-" + it.wakeWord.id }) { w ->
+                        val id = w.wakeWord.id
+                        val dragging = drag.id == id
+                        // Without dragging (e.g. TalkBack): one action per other app.
+                        val actions = groups.filter { (it.key?.first ?: "") != groupKey }.map { (other, _) ->
+                            CustomAccessibilityAction("Move to ${other?.second ?: "No app chosen"}") { moveTo(id, other?.first ?: ""); true }
+                        }
                         WakeWordRow(
-                            w, settings, scores[w.wakeWord.id], history[w.wakeWord.id].orEmpty(), showApp = false,
-                            onToggle = { vm.setEnabled(w.wakeWord.id, it) }, onClick = { openWakeWord(w.wakeWord.id) },
-                            modifier = Modifier.appDropTarget(groupKey, hoveredGroup, { hoveredGroup = it }, dropOn)
-                                .wakeWordDragSource(w.wakeWord.id, w.wakeWord.name),
+                            w, settings, scores[id], history[id].orEmpty(), showApp = false,
+                            onToggle = { vm.setEnabled(id, it) }, onClick = { openWakeWord(id) },
+                            modifier = Modifier
+                                .zIndex(if (dragging) 1f else 0f)
+                                .graphicsLayer { if (dragging) translationY = drag.dy + drag.scrolled }
+                                .then(if (dragging) Modifier.shadow(8.dp).background(draggedColor) else highlight)
+                                .semantics { customActions = actions },
+                            leading = {
+                                DragHandle(
+                                    name = w.wakeWord.name,
+                                    onStart = { handleY -> drag.start(id, handleY - listTop) },
+                                    onDrag = { drag.dy += it },
+                                    onEnd = { hoveredGroup?.let { moveTo(id, it) }; drag.stop() },
+                                    onCancel = { drag.stop() },
+                                )
+                            },
                         )
                     }
                 }
@@ -277,12 +344,14 @@ private fun WakeWordRow(
     onToggle: (Boolean) -> Unit,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    leading: (@Composable () -> Unit)? = null,
 ) {
     val word = w.wakeWord
     val manifestCutoff = remember(word.manifestJson) { runCatching { ModelManifest.parse(word.manifestJson).micro.probabilityCutoff }.getOrDefault(word.cutoff) }
     val sensitivity = Sensitivity.of(word.cutoff, manifestCutoff, word.id)?.label ?: "Custom"
-    Column(modifier.fillMaxWidth().clickable(onClick = onClick).heightIn(min = 64.dp).padding(horizontal = 16.dp, vertical = 8.dp)) {
+    Column(modifier.fillMaxWidth().clickable(onClick = onClick).heightIn(min = 64.dp).padding(start = if (leading != null) 4.dp else 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
+            leading?.invoke()
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(word.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -321,39 +390,54 @@ private fun WakeWordRow(
     }
 }
 
-/** Long-press starts dragging the wake word; its id travels as the drag's local state (this activity only). */
-@Composable
-private fun Modifier.wakeWordDragSource(id: String, name: String): Modifier {
-    val haptics = LocalHapticFeedback.current
-    return dragAndDropSource { _ ->
-        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-        DragAndDropTransferData(ClipData.newPlainText(name, name), localState = id)
+/** A wake word being dragged by its handle in the "By app" view; positions are relative to the list's top. */
+private class HandleDrag {
+    var id by mutableStateOf<String?>(null)
+        private set
+    private var startY = 0f
+    /** How far the finger moved, and how far the list scrolled under it, since the drag started. */
+    var dy by mutableFloatStateOf(0f)
+    var scrolled by mutableFloatStateOf(0f)
+    val pointerY get() = startY + dy
+
+    fun start(id: String, y: Float) {
+        startY = y; dy = 0f; scrolled = 0f; this.id = id
+    }
+
+    fun stop() {
+        id = null; dy = 0f; scrolled = 0f
     }
 }
 
-/** Takes wake words dragged from this screen and hands their id to [onDrop]; highlights the whole group while one is over it. */
+/** The ≡ handle: dragging it moves the row at once, no long press needed. [onStart] gets the finger's y in the window. */
 @Composable
-private fun Modifier.appDropTarget(groupKey: String, hovered: String?, setHovered: (String?) -> Unit, onDrop: (String) -> Unit): Modifier {
-    val currentOnDrop by androidx.compose.runtime.rememberUpdatedState(onDrop)
-    val currentSetHovered by androidx.compose.runtime.rememberUpdatedState(setHovered)
-    val currentHovered by androidx.compose.runtime.rememberUpdatedState(hovered)
-    val target = remember(groupKey) {
-        object : DragAndDropTarget {
-            override fun onDrop(event: DragAndDropEvent): Boolean {
-                currentSetHovered(null)
-                val id = event.toAndroidDragEvent().localState as? String ?: return false
-                currentOnDrop(id)
-                return true
-            }
-            // Moving between a group's header and rows can report the next item's entry before the last one's exit.
-            override fun onEntered(event: DragAndDropEvent) = currentSetHovered(groupKey)
-            override fun onMoved(event: DragAndDropEvent) { if (currentHovered != groupKey) currentSetHovered(groupKey) }
-            override fun onExited(event: DragAndDropEvent) { if (currentHovered == groupKey) currentSetHovered(null) }
-            override fun onEnded(event: DragAndDropEvent) = currentSetHovered(null)
-        }
+private fun DragHandle(name: String, onStart: (Float) -> Unit, onDrag: (Float) -> Unit, onEnd: () -> Unit, onCancel: () -> Unit) {
+    val haptics = LocalHapticFeedback.current
+    // Keeps the dragged row composed (and its gesture alive) when the list scrolls it out of view.
+    val pinnable = LocalPinnableContainer.current
+    var top by remember { mutableFloatStateOf(0f) }
+    var pin by remember { mutableStateOf<PinnableContainer.PinnedHandle?>(null) }
+    val currentStart by androidx.compose.runtime.rememberUpdatedState(onStart)
+    val currentDrag by androidx.compose.runtime.rememberUpdatedState(onDrag)
+    val currentEnd by androidx.compose.runtime.rememberUpdatedState(onEnd)
+    val currentCancel by androidx.compose.runtime.rememberUpdatedState(onCancel)
+    Box(
+        Modifier.size(48.dp)
+            .onGloballyPositioned { top = it.positionInRoot().y }
+            .pointerInput(Unit) {
+                detectDragGestures(
+                    onDragStart = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        pin = pinnable?.pin()
+                        currentStart(top + it.y)
+                    },
+                    onDrag = { change, amount -> change.consume(); currentDrag(amount.y) },
+                    onDragEnd = { pin?.release(); pin = null; currentEnd() },
+                    onDragCancel = { pin?.release(); pin = null; currentCancel() },
+                )
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(Icons.Default.DragHandle, contentDescription = "Drag $name to another app", tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
-    val highlight = if (hovered == groupKey) Modifier.background(MaterialTheme.colorScheme.primaryContainer) else Modifier
-    return this
-        .dragAndDropTarget(shouldStartDragAndDrop = { it.toAndroidDragEvent().localState is String }, target = target)
-        .then(highlight)
 }
