@@ -117,7 +117,7 @@ fun HistoryScreen(back: () -> Unit) {
                     )
                     Row {
                         if (d.clipPath != null) TextButton(onClick = { ClipPlayer.play(d.clipPath) }) { Text("Play") }
-                        if (d.wakeWordId != WakeWordRepository.STOP_ID && d.outcome != DetectionOutcome.FLAGGED) {
+                        if (d.outcome != DetectionOutcome.FLAGGED) {
                             TextButton(onClick = {
                                 vm.flag(d.id) { warning ->
                                     Toast.makeText(context, warning ?: "Added to the false-positive list", Toast.LENGTH_LONG).show()

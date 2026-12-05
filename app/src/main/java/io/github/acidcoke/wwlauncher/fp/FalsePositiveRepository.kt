@@ -50,7 +50,9 @@ class FalsePositiveRepository(
      */
     suspend fun flagDetection(detectionId: Long, features: FeatureMatrix? = null): AddResult? = withContext(Dispatchers.IO) {
         val d = db.detections().get(detectionId) ?: return@withContext null
+        val wasCancellingStop = d.wakeWordId == WakeWordRepository.STOP_ID && d.outcome == DetectionOutcome.STOP && d.detail == STOP_CANCELLED
         db.detections().setOutcome(detectionId, DetectionOutcome.FLAGGED)
+        if (wasCancellingStop) restoreCancelledLaunch(d.ts)
         dao.forDetection(detectionId)?.let { return@withContext AddResult(it.id) }
         val feat = features ?: clips.readFeatures(d.featurePath) ?: return@withContext null
         val word = wakeWords.get(d.wakeWordId)
@@ -64,6 +66,16 @@ class FalsePositiveRepository(
         clips.writeFeatures(featFile, feat)
         dao.setFiles(id, d.clipPath, featFile.absolutePath)
         AddResult(id, threshold.second)
+    }
+
+    /**
+     * A false "Stop" cancelled a launch and flagged it as a false positive: that launch was
+     * right, so it becomes a true positive again and its captured entry is removed.
+     */
+    private suspend fun restoreCancelledLaunch(stopTs: Long) {
+        val launch = db.detections().flaggedBetween(WakeWordRepository.STOP_ID, stopTs - CANCEL_LOOKBACK_MS, stopTs) ?: return
+        db.detections().setOutcome(launch.id, DetectionOutcome.LAUNCHED)
+        dao.forDetection(launch.id)?.let { delete(it.id) }
     }
 
     /**
@@ -166,7 +178,8 @@ class FalsePositiveRepository(
 
     private suspend fun targetWords(ids: Set<String>?): List<WakeWordEntity> =
         wakeWords.all().map { it.wakeWord }.filter { w ->
-            w.source != ModelSource.INTERNAL && (if (ids == null) w.enabled else w.id in ids)
+            // "All wake words" means the user's own; internal ones ("Stop") only when named.
+            if (ids == null) w.enabled && w.source != ModelSource.INTERNAL else w.id in ids
         }.ifEmpty { if (ids == null) wakeWords.all().map { it.wakeWord }.filter { it.source != ModelSource.INTERNAL } else emptyList() }
 
     private suspend fun analyze(w: WakeWordEntity, pcm: ShortArray): ModelAnalysis.Result? {
@@ -187,5 +200,12 @@ class FalsePositiveRepository(
             "This sample is very close to your own wake word and may block real detections."
         } else null
         return threshold to warning
+    }
+
+    companion object {
+        /** Detail of a "Stop" detection that cancelled a launch (see WakeWordRuntime). */
+        const val STOP_CANCELLED = "Cancelled the launch"
+        /** How far back a cancelled launch can be: the longest "Stop" window (20 s) plus margin. */
+        private const val CANCEL_LOOKBACK_MS = 30_000L
     }
 }

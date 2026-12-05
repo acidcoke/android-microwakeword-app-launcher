@@ -106,9 +106,13 @@ interface DetectionDao {
     @Query("UPDATE detections SET clipPath = :clipPath, featurePath = :featurePath WHERE id = :id")
     suspend fun setFiles(id: Long, clipPath: String?, featurePath: String?)
 
-    /** True positives: launched and never undone, or pinned. */
-    @Query("SELECT * FROM detections WHERE wakeWordId = :wakeWordId AND featurePath IS NOT NULL AND (pinned = 1 OR outcome = 'LAUNCHED') ORDER BY ts DESC LIMIT :limit")
+    /** True positives: launched (or a "Stop" that acted) and never undone, or pinned. */
+    @Query("SELECT * FROM detections WHERE wakeWordId = :wakeWordId AND featurePath IS NOT NULL AND (pinned = 1 OR outcome IN ('LAUNCHED', 'STOP')) ORDER BY ts DESC LIMIT :limit")
     suspend fun truePositives(wakeWordId: String, limit: Int = 50): List<DetectionEntity>
+
+    /** The latest flagged detection of another wake word in [after, before): the launch a "Stop" cancelled. */
+    @Query("SELECT * FROM detections WHERE wakeWordId != :stopId AND outcome = 'FLAGGED' AND ts >= :after AND ts < :before ORDER BY ts DESC LIMIT 1")
+    suspend fun flaggedBetween(stopId: String, after: Long, before: Long): DetectionEntity?
 
     @Query("SELECT * FROM detections WHERE clipPath IS NOT NULL ORDER BY ts")
     suspend fun withClips(): List<DetectionEntity>

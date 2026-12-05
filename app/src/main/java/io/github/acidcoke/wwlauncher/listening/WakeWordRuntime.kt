@@ -18,6 +18,7 @@ import io.github.acidcoke.wwlauncher.audio.PcmRingBuffer
 import io.github.acidcoke.wwlauncher.data.AppSettings
 import io.github.acidcoke.wwlauncher.data.DetectionEntity
 import io.github.acidcoke.wwlauncher.data.DetectionOutcome
+import io.github.acidcoke.wwlauncher.fp.FalsePositiveRepository
 import io.github.acidcoke.wwlauncher.data.ModelSource
 import io.github.acidcoke.wwlauncher.data.WakeWordEntity
 import io.github.acidcoke.wwlauncher.kaldi.VerifyOutcome
@@ -421,27 +422,33 @@ class WakeWordRuntime(
     private suspend fun handleStop(p: PendingDetection, s: AppSettings) {
         val launch = lastLaunch
         val now = System.currentTimeMillis()
-        if (launch != null && now < stopWindowUntil) {
+        val cancels = launch != null && now < stopWindowUntil
+        val pauses = !cancels && s.voiceAccessStop && voiceAccessActive
+        if (!cancels && !pauses) return
+        fun entity(outcome: DetectionOutcome, detail: String) = DetectionEntity(
+            wakeWordId = STOP_ID, ts = p.time, score = p.detection.score, peakScore = p.detection.peak, cutoff = p.detection.cutoff,
+            outcome = outcome, trace = traceText(p.trace), detail = detail,
+        )
+        // Only entries marked for "Stop" itself: sounds flagged for a wake word must not block it.
+        rejectSet.match(STOP_ID, p.features, explicitOnly = true)?.let { m ->
+            record(p, entity(DetectionOutcome.REJECTED_REJECT_SET, "Sounds like false positive #${m.entryId} (distance %.1f)".format(m.distance)), s)
+            return
+        }
+        if (cancels) {
             closeStopWindow()
             withContext(Dispatchers.Main) { graph.launcher.goHome(s) }
-            graph.falsePositives.flagDetection(launch.detectionId, launch.features)
+            graph.falsePositives.flagDetection(launch!!.detectionId, launch.features)
             graph.feedback.cancelled(s)
             lastLaunch = null
             launchDecider.reset()
-            graph.db.detections().insert(
-                DetectionEntity(wakeWordId = STOP_ID, ts = p.time, score = p.detection.score, peakScore = p.detection.peak,
-                    cutoff = p.detection.cutoff, outcome = DetectionOutcome.STOP, detail = "Cancelled the launch"),
-            )
+            record(p, entity(DetectionOutcome.STOP, FalsePositiveRepository.STOP_CANCELLED), s)
             lastDetectionId = null
             onDetectionText(null)
-        } else if (s.voiceAccessStop && voiceAccessActive) {
+        } else {
             val ok = withContext(Dispatchers.Main) { WakeAccessibilityService.pauseVoiceAccess() }
             if (ok) {
                 graph.feedback.say(s, "Voice Access paused")
-                graph.db.detections().insert(
-                    DetectionEntity(wakeWordId = STOP_ID, ts = p.time, score = p.detection.score, peakScore = p.detection.peak,
-                        cutoff = p.detection.cutoff, outcome = DetectionOutcome.STOP, detail = "Paused Voice Access"),
-                )
+                record(p, entity(DetectionOutcome.STOP, "Paused Voice Access"), s)
             }
         }
     }

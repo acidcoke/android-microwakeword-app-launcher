@@ -14,7 +14,8 @@ data class RejectEntry(
     val features: FeatureMatrix,
     val threshold: Float,
 ) {
-    fun appliesTo(wakeWordId: String): Boolean = wakeWordIds == null || wakeWordId in wakeWordIds
+    fun appliesTo(wakeWordId: String, explicitOnly: Boolean = false): Boolean =
+        if (wakeWordIds == null) !explicitOnly else wakeWordId in wakeWordIds
 }
 
 data class RejectMatch(val entryId: Long, val distance: Float)
@@ -27,12 +28,13 @@ class RejectSet(private val entries: List<RejectEntry>) {
     val size: Int get() = entries.size
 
     /** The closest entry for [wakeWordId] within its threshold, if any. */
-    fun match(wakeWordId: String, query: FeatureMatrix): RejectMatch? {
-        if (entries.none { it.appliesTo(wakeWordId) }) return null
+    /** Closest entry within its threshold; with [explicitOnly], entries for "all wake words" are skipped. */
+    fun match(wakeWordId: String, query: FeatureMatrix, explicitOnly: Boolean = false): RejectMatch? {
+        if (entries.none { it.appliesTo(wakeWordId, explicitOnly) }) return null
         val q = FeatureDtw.prepare(query)
         var best: RejectMatch? = null
         for ((i, e) in entries.withIndex()) {
-            if (!e.appliesTo(wakeWordId)) continue
+            if (!e.appliesTo(wakeWordId, explicitOnly)) continue
             val d = FeatureDtw.distance(q, prepared[i])
             if (d <= e.threshold && (best == null || d < best.distance)) best = RejectMatch(e.id, d)
         }

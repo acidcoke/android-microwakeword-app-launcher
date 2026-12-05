@@ -58,6 +58,17 @@ class RejectSetTest {
     }
 
     @Test
+    fun explicitOnlySkipsEntriesForAllWakeWords() {
+        val fp = window("stop", TestData.clip("alexa"))
+        val replay = window("stop", TestData.withNoise(TestData.scaled(TestData.clip("alexa"), 0.6f), 50.0, 3))
+        val forAll = RejectSet(listOf(RejectEntry(1, null, fp, RejectSet.DEFAULT_THRESHOLD)))
+        assertNotNull(forAll.match("stop", replay))
+        assertNull(forAll.match("stop", replay, explicitOnly = true))
+        val forStop = RejectSet(listOf(RejectEntry(2, setOf("stop"), fp, RejectSet.DEFAULT_THRESHOLD)))
+        assertNotNull(forStop.match("stop", replay, explicitOnly = true))
+    }
+
+    @Test
     fun calibrationKeepsTruePositivesOutside() {
         val tp = window("hey_mycroft", TestData.clip("hey_mycroft"))
         val fp = window("hey_mycroft", TestData.clip("alexa"))
