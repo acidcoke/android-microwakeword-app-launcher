@@ -103,6 +103,7 @@ fun HomeScreen(
     openFalsePositives: () -> Unit,
     openSettings: () -> Unit,
     openImport: () -> Unit,
+    addApp: () -> Unit,
 ) {
     val vm: HomeViewModel = viewModel()
     val words by vm.words.collectAsState()
@@ -173,6 +174,13 @@ fun HomeScreen(
                     }
                     items(group, key = { "g-" + it.wakeWord.id }) { w ->
                         WakeWordRow(w, settings, scores[w.wakeWord.id], history[w.wakeWord.id].orEmpty(), showApp = false, onToggle = { vm.setEnabled(w.wakeWord.id, it) }, onClick = { openWakeWord(w.wakeWord.id) })
+                    }
+                }
+                item(key = "add-app") {
+                    OutlinedButton(onClick = addApp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                        Icon(Icons.Default.Add, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Add app")
                     }
                 }
             } else {

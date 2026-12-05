@@ -66,6 +66,8 @@ object Routes {
     const val HOME = "home"
     const val WAKE_WORD = "wakeword/{id}"
     const val PICK_APP = "pick/{id}"
+    /** Choose an app first, then the wake words that open it ("By app" view). */
+    const val ADD_APP = "addapp"
     const val HISTORY = "history"
     const val FALSE_POSITIVES = "falsepositives?wakeWord={wakeWord}"
     const val SETTINGS = "settings"
@@ -102,6 +104,7 @@ fun AppNav(sharedModel: MutableStateFlow<Uri?>) {
                 openFalsePositives = { nav.navigate(Routes.falsePositives()) },
                 openSettings = { nav.navigate(Routes.SETTINGS) },
                 openImport = { nav.navigate(Routes.IMPORT) },
+                addApp = { nav.navigate(Routes.ADD_APP) },
             )
         }
         composable(Routes.WAKE_WORD, arguments = listOf(navArgument("id") { type = NavType.StringType })) { entry ->
@@ -117,6 +120,7 @@ fun AppNav(sharedModel: MutableStateFlow<Uri?>) {
         composable(Routes.PICK_APP, arguments = listOf(navArgument("id") { type = NavType.StringType })) { entry ->
             AppPickerScreen(wakeWordId = entry.arguments?.getString("id").orEmpty(), back = { nav.popBackStack() })
         }
+        composable(Routes.ADD_APP) { AppPickerScreen(wakeWordId = null, back = { nav.popBackStack() }) }
         composable(Routes.HISTORY) { HistoryScreen(back = { nav.popBackStack() }) }
         composable(
             Routes.FALSE_POSITIVES,
