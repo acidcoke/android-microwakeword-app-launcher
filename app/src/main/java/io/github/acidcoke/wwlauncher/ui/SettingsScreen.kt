@@ -335,13 +335,23 @@ fun SettingsScreen(back: () -> Unit) {
         AlertDialog(onDismissRequest = { vm.message = null }, confirmButton = { TextButton(onClick = { vm.message = null }) { Text("OK") } }, text = { Text(m) })
     }
     if (pickLanguage) {
-        val models = vm.remoteModels
+        // The configured language (by default the phone's) first, so it is seen without
+        // scrolling; the list is long and does not show that it scrolls.
+        val language = context.graph.verification.languageOf(s)
+        val models = vm.remoteModels?.sortedBy { m ->
+            when {
+                m.lang == language -> 0
+                m.lang.substringBefore('-') == language.substringBefore('-') -> 1
+                else -> 2
+            }
+        }
         AlertDialog(
             onDismissRequest = { pickLanguage = false },
             title = { Text("Speech model language") },
             text = {
                 Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState())) {
                     if (models == null) Text("Loading…") else if (models.isEmpty()) Text("No models available.")
+                    else Text("Scroll for more languages.", style = MaterialTheme.typography.bodySmall)
                     models?.forEach { m ->
                         TextButton(onClick = { pickLanguage = false; vm.downloadModel(m) }) {
                             Text("${m.lang_text.ifEmpty { m.lang }} · ${m.size_text}")
