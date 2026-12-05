@@ -280,10 +280,13 @@ fun SettingsScreen(back: () -> Unit) {
             }
             InfoText("The export is a zip with positives/ and negatives/ (16 kHz WAV) and metadata.csv, for the microWakeWord training notebook.")
 
-            SectionHeader("Verify detections with speech recognition")
-            SwitchRow("Verify detections with speech recognition", s.verificationEnabled, { v -> vm.update { it.copy(verificationEnabled = v) } },
-                subtitle = "Optional second check with a Kaldi (Vosk) model, using your typed false-positive phrases. Needs a 40–50 MB download.")
-            if (s.verificationEnabled) {
+            SectionHeader("Speech recognition (Vosk)")
+            InfoText("Two optional checks with a Kaldi (Vosk) model, run only when a wake word fires. Either one needs a 40–50 MB download.")
+            SwitchRow("Reject typed false-positive phrases", s.verificationEnabled, { v -> vm.update { it.copy(verificationEnabled = v) } },
+                subtitle = "Rejects a detection when the recogniser hears one of the phrases typed in the false-positive list.")
+            SwitchRow("Verify the wake word", s.strictVerification, { v -> vm.update { it.copy(strictVerification = v) } },
+                subtitle = "Accepts a detection only when the recogniser hears the wake word itself. Can reject some real detections.")
+            if (s.usesSpeechModel) {
                 val language = context.graph.verification.languageOf(s)
                 val installed = kaldiModels.firstOrNull { it.language == language }
                 InfoText(
@@ -305,7 +308,6 @@ fun SettingsScreen(back: () -> Unit) {
                     OutlinedButton(onClick = { importZip.launch(arrayOf("application/zip")) }) { Text("Import zip") }
                     if (installed != null) OutlinedButton(onClick = { vm.deleteModel(language) }) { Text("Delete") }
                 }
-                SwitchRow("Strict: accept only if the wake word itself is heard", s.strictVerification, { v -> vm.update { it.copy(strictVerification = v) } })
                 LabeledSlider("Minimum confidence to reject", s.verificationConfidence, 0.3f..0.95f, { "%.2f".format(it) }) { v -> vm.update { it.copy(verificationConfidence = v) } }
             }
 

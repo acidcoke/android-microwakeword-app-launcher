@@ -158,7 +158,7 @@ class FalsePositivesViewModel(app: Application, private val wakeWordId: String?)
             graph.falsePositives.addTyped(text, graph.verification.languageOf(s), targets(all))
             val unknown = if (s.verificationEnabled) graph.verification.unknownWords(text, s) else emptyList()
             message = when {
-                !s.verificationEnabled -> "Saved. Typed phrases need \"Verify detections with speech recognition\" turned on in Settings."
+                !s.verificationEnabled -> "Saved. Typed phrases need \"Reject typed false-positive phrases\" turned on in Settings."
                 unknown.isNotEmpty() -> "Saved, but the speech model does not know: ${unknown.joinToString()}. Respell them with words that sound the same."
                 else -> "Saved."
             }
@@ -179,7 +179,7 @@ class FalsePositivesViewModel(app: Application, private val wakeWordId: String?)
         val pcm = OneShotRecorder.record(getApplication(), s, 4000)
         val heard = graph.verification.recognize(pcm, listOf(text), s)
         message = when {
-            heard == null -> "The speech model is not available. Turn on verification and download a model in Settings."
+            heard == null -> "The speech model is not available. Turn on a speech check and download a model in Settings."
             heard.contains(io.github.acidcoke.wwlauncher.kaldi.PhraseMatcher.normalize(text)) -> "Recognised: \"$heard\" ✓"
             else -> "Heard \"${heard.ifEmpty { "nothing" }}\": not recognised"
         }
@@ -246,7 +246,7 @@ fun FalsePositivesScreen(wakeWordId: String?, back: () -> Unit) {
                             Column(Modifier.weight(1f)) {
                                 Text(e.label, style = MaterialTheme.typography.titleMedium, color = if (typedDisabled) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
                                 Text("${e.source.name.lowercase().replaceFirstChar { it.uppercase() }} · $targets", style = MaterialTheme.typography.bodySmall)
-                                if (typedDisabled) Text("Needs verification turned on", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                                if (typedDisabled) Text("Needs \"Reject typed false-positive phrases\" turned on in Settings", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                                 unknown[e.id]?.let { words ->
                                     Text(
                                         "The speech model does not know: ${words.joinToString()}. This phrase can never be heard; respell it.",

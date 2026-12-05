@@ -204,7 +204,7 @@ fun WakeWordScreen(id: String, back: () -> Unit, pickApp: () -> Unit, openFalseP
             )
             ButtonRow { OutlinedButton(onClick = openFalsePositives) { Text("Manage false positives") } }
 
-            if (settings.verificationEnabled) {
+            if (settings.usesSpeechModel) {
                 SectionHeader("Speech check")
                 SwitchRow("Check detections with speech recognition", w.verifyEnabled, { on -> vm.update { it.copy(verifyEnabled = on) } })
                 var spoken by remember(w.id) { mutableStateOf(w.spokenAs ?: "") }

@@ -63,9 +63,11 @@ data class AppSettings(
     /** Whose practice takes are being recorded (plan §7.3); empty = "Me". */
     val practicePerson: String = "",
 
-    // Speech-recognition verification (plan §7.4), off by default
+    // Speech recognition with Vosk (plan §7.4): two checks, each off by default
+    /** Reject a detection when a typed false-positive phrase is heard. */
     val verificationEnabled: Boolean = false,
     val verificationLanguage: String = "",
+    /** Verify the wake word: accept a detection only when the wake word itself is heard. */
     val strictVerification: Boolean = false,
     val verificationConfidence: Float = 0.6f,
     val unloadVerifierWhenIdle: Boolean = false,
@@ -82,7 +84,10 @@ data class AppSettings(
 
     // Debug
     val showScoreMeter: Boolean = false,
-)
+) {
+    /** Either speech check is on, so the Vosk model is needed. */
+    val usesSpeechModel: Boolean get() = verificationEnabled || strictVerification
+}
 
 enum class LaunchMethod {
     /** Default assistant session if we hold the role, else overlay, else notification. */

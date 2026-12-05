@@ -223,7 +223,7 @@ class WakeWordRuntime(
             engine.warmUp()
             warmedUp = true
         }
-        if (s.verificationEnabled) scope.launch { graph.verification.ensureLoaded(s) } else graph.verification.unload()
+        if (s.usesSpeechModel) scope.launch { graph.verification.ensureLoaded(s) } else graph.verification.unload()
         updateStopActive()
         updateCapture()
     }
@@ -272,7 +272,7 @@ class WakeWordRuntime(
         val names = words.values.filter { it.id != STOP_ID && loadedModels.containsKey(it.id) }.map { it.name }
         val warnings = loadErrors.values.toMutableList()
         val s = settings
-        if (s.verificationEnabled) {
+        if (s.usesSpeechModel) {
             when (val v = graph.verification.status.value) {
                 is VerifierStatus.MissingModel -> warnings += "Speech check: no model for \"${v.language}\" yet (detections are not checked)"
                 is VerifierStatus.Failed -> warnings += "Speech check failed to load: ${v.message}"
@@ -367,7 +367,7 @@ class WakeWordRuntime(
             graph.feedback.rejected(s)
             return
         }
-        if (s.verificationEnabled && word.verifyEnabled) {
+        if (s.usesSpeechModel && word.verifyEnabled) {
             awaitSamples(p.endSample + VERIFY_AFTER)
             val audio = ring.copyRange(p.endSample - VERIFY_BEFORE, p.endSample + VERIFY_AFTER)
             val outcome = graph.verification.verify(word, audio, s)

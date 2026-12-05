@@ -62,7 +62,7 @@ class VerificationManager(
 
     /** Loads (once) the model for the configured language; null when unavailable. */
     suspend fun ensureLoaded(s: AppSettings): KaldiVerifier? = mutex.withLock {
-        if (!s.verificationEnabled) {
+        if (!s.usesSpeechModel) {
             unloadLocked()
             _status.value = VerifierStatus.Off
             return null
@@ -98,7 +98,7 @@ class VerificationManager(
      */
     suspend fun verify(word: WakeWordEntity, pcm: ShortArray, s: AppSettings): VerifyOutcome? {
         if (ensureLoaded(s) == null) return null
-        val phrases = falsePositives.typedPhrases(word.id)
+        val phrases = if (s.verificationEnabled) falsePositives.typedPhrases(word.id) else emptyList()
         if (phrases.isEmpty() && !s.strictVerification) return null
         val wakePhrase = word.spokenAs?.takeIf { it.isNotBlank() } ?: word.phrase
         return withContext(Dispatchers.Default) {
